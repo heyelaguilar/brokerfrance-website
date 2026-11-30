@@ -471,7 +471,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
         <div class="tools"><label class="dr">From <input type="date" id="f-ds-from"></label><label class="dr">To <input type="date" id="f-ds-to"></label><select id="f-ds-show"><option value="">All</option><option value="From fund">From fund</option><option value="To reimburse">To reimburse</option><option value="Reimbursed">Reimbursed</option></select>
           <button class="btn ghost" id="btn-ds-bulk" onclick="dsReimburse()" style="display:none">Mark selected reimbursed</button><button class="btn ghost" onclick="fdForm()">+ Add fund</button><button class="btn" onclick="dsForm()">+ Add expense</button></div></div>
       <div id="ds-cov" class="cov"></div>
-      <h3 style="margin:0 0 8px">Funds received</h3>
+      <h3 style="margin:0 0 8px;display:flex;align-items:center;gap:10px">Funds received <a href="#" id="fd-sort" class="sortlnk" onclick="fdSort();return false">Newest first ▼</a></h3>
       <div class="kpis" id="fd-kpis"></div>
       <div class="card tbl" id="fd-wrap" style="margin-bottom:22px"></div>
       <h3 style="margin:0 0 8px;display:flex;align-items:center;gap:10px">Expenses <a href="#" id="ds-sort" class="sortlnk" onclick="dsSort();return false">Newest first ▼</a></h3>
@@ -2517,6 +2517,8 @@ const DS_DOCS = ['OR','AR','Invoice','No receipt'];
 const DS_CHARGE = ['201 Brookland','BVI Admin','Realty','Personal'];
 let dsSel = new Set(), dsOpen = new Set(), dsAsc = false;
 function dsSort(){ dsAsc = !dsAsc; rDisb(); }
+let fdAsc = false;
+function fdSort(){ fdAsc = !fdAsc; rDisb(); }
 const dsSortLbl = () => dsAsc ? 'Oldest first ▲' : 'Newest first ▼';
 function dsExpand(id){ dsOpen.has(id) ? dsOpen.delete(id) : dsOpen.add(id); rDisb(); }
 const dsBir = d => [['Doc type', d.doc_type], ['OR / AR no.', d.doc_no], ['Supplier', d.vendor], ['TIN', d.vendor_tin], ['Address', d.vendor_address]]
@@ -2549,7 +2551,8 @@ function rDisbMob(rows, all, sum, ff, open, m){
       ${d.fund_id ? `<span style="margin-left:auto">${pill('From fund')}</span>` : d.status === 'Reimbursed' ? `<span style="margin-left:auto">${pill('Paid')}</span>` : `<button class="btn sm" onclick="event.stopPropagation();dsReimburse(['${d.id}'])">Reimburse</button>`}</div>${dsOpen.has(d.id) ? `<div class="bir" onclick="event.stopPropagation()">${dsBir(d)}<div class="act"><button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div>` : ''}</div>`; }).join('')}</div>`;
 }
 function rFunds(m){
-  const funds = (DB.Funds || []).filter(f => dsIn(f.date)).sort((a, b) => String(b.date).localeCompare(a.date));
+  const funds = (DB.Funds || []).filter(f => dsIn(f.date)).sort((a, b) => (fdAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
+  $('fd-sort').textContent = fdAsc ? 'Oldest first ▲' : 'Newest first ▼';
   const all = DB.Funds || [], rec = all.reduce((x, f) => x + num(f.amount), 0), spent = all.reduce((x, f) => x + fdSpent(f.id), 0), open = all.filter(f => fdStatus(f) === 'Open');
   const over = all.filter(f => fdStatus(f) === 'Over');
   if (isMob()) return rFundsMob(funds, rec, spent, open);
@@ -2557,7 +2560,7 @@ function rFunds(m){
   $('fd-kpis').innerHTML = k('Total received', peso(rec), `${all.length} fund${all.length === 1 ? '' : 's'}`) + k('Liquidated', peso(spent), 'charged to funds')
     + k('Cash on hand', peso(rec - spent), `${open.length} open fund${open.length === 1 ? '' : 's'}${over.length ? ` · ${over.length} over` : ''}`, rec - spent < 0 ? 'bad' : 'good');
   if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.<br><br><button class="btn" onclick="fdForm()">+ Add fund</button></div>`; return; }
-  $('fd-wrap').innerHTML = `<table class="condensed el-view"><tr><th>Date received</th><th>Purpose</th><th>Released by</th><th>Mode</th><th class="num">Received</th><th class="num">Spent</th><th class="num">Balance</th><th>Status</th></tr>
+  $('fd-wrap').innerHTML = `<table class="condensed el-view"><tr><th style="cursor:pointer;white-space:nowrap" onclick="fdSort()" title="Sort by date">Date received ${fdAsc ? '▲' : '▼'}</th><th>Purpose</th><th>Released by</th><th>Mode</th><th class="num">Received</th><th class="num">Spent</th><th class="num">Balance</th><th>Status</th></tr>
     ${funds.map(f => { const sp = fdSpent(f.id), bal = num(f.amount) - sp, n = DB.Disbursements.filter(d => d.fund_id === f.id).length;
       return `<tr style="cursor:pointer" onclick="fdForm('${f.id}')"><td style="white-space:nowrap">${fmtDate(f.date)}</td><td><b>${esc(f.purpose || '—')}</b>${f.proof_url ? `<span onclick="event.stopPropagation()" style="margin-left:6px">${proofThumb(f.proof_url)}</span>` : ''}</td><td>${esc(f.source || '')}</td><td>${esc(f.mode || '')}</td>
       <td class="num">${peso(num(f.amount)).slice(1)}</td><td class="num">${peso(sp).slice(1)}<div class="muted">${n} item${n === 1 ? '' : 's'}</div></td><td class="num"><b style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal).slice(1)}</b></td><td>${pill(fdStatus(f))}</td></tr>`; }).join('')}</table>`;
