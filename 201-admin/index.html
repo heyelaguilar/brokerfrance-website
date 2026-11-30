@@ -462,7 +462,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
 
     <section class="pane" id="p-disb">
       <div class="hdr"><div><h1>Disbursements</h1></div>
-        <div class="tools"><input type="month" id="f-ds-month"><select id="f-ds-show"><option value="">All</option><option value="From fund">From fund</option><option value="To reimburse">To reimburse</option><option value="Reimbursed">Reimbursed</option></select>
+        <div class="tools"><select id="f-ds-month"><option value="">All months</option></select><select id="f-ds-show"><option value="">All</option><option value="From fund">From fund</option><option value="To reimburse">To reimburse</option><option value="Reimbursed">Reimbursed</option></select>
           <button class="btn ghost" id="btn-ds-bulk" onclick="dsReimburse()" style="display:none">Mark selected reimbursed</button><button class="btn ghost" onclick="fdForm()">+ Add fund</button><button class="btn" onclick="dsForm()">+ Add expense</button></div></div>
       <h3 style="margin:0 0 8px">Funds received</h3>
       <div class="kpis" id="fd-kpis"></div>
@@ -2554,7 +2554,11 @@ function rFunds(m){
       <td class="num">${peso(num(f.amount)).slice(1)}</td><td class="num">${peso(sp).slice(1)}<div class="muted">${n} item${n === 1 ? '' : 's'}</div></td><td class="num"><b style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal).slice(1)}</b></td><td>${pill(fdStatus(f))}</td></tr>`; }).join('')}</table>`;
 }
 function rDisb(){
-  const pm = $('f-ds-month'); if (!pm.dataset.init) { pm.dataset.init = 1; pm.value = thisMonth(); }
+  // month filter: "All months" by default, plus every month that has a fund or an expense
+  const pm = $('f-ds-month'), want = pm.dataset.want ?? pm.value; delete pm.dataset.want;
+  const months = [...new Set([...DB.Disbursements, ...(DB.Funds || [])].map(x => String(x.date).slice(0, 7)).filter(x => /^\d{4}-\d{2}$/.test(x)).concat(want ? [want] : []))].sort().reverse();
+  pm.innerHTML = `<option value="">All months</option>` + months.map(x => `<option value="${x}">${fmtMonth(x)}</option>`).join('');
+  pm.value = want || '';
   const m = pm.value, show = $('f-ds-show').value;
   rFunds(m);
   const all = DB.Disbursements.filter(d => !m || String(d.date).slice(0, 7) === m);
@@ -2682,7 +2686,7 @@ async function dsSave(){
   try {
     if (proofPicked) { btn.textContent = 'Uploading receipt…'; row.receipt_url = await uploadProof(proofPicked); }
     await save('Disbursements', row);
-    const pm = $('f-ds-month'); if (pm.value && String(row.date).slice(0, 7) !== pm.value) pm.value = String(row.date).slice(0, 7);
+    const pm = $('f-ds-month'); if (pm.value && String(row.date).slice(0, 7) !== pm.value) pm.dataset.want = String(row.date).slice(0, 7);
     closeForm(); render(); toast('Expense saved');
   } catch(e){ btn.disabled = false; btn.textContent = 'Save'; toast('Save failed: ' + e.message); }
 }
