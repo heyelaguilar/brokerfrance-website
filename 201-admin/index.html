@@ -2536,7 +2536,7 @@ function dsForm(id, preset){
   editing = { ds: id || '' };
   $('modal').classList.remove('wide'); $('m-body').className = 'body';
   $('m-title').textContent = id ? 'Expense' : 'Add expense';
-  $('m-body').innerHTML = `<div class="fld wide"><label>Receipt</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div></div>
+  $('m-body').innerHTML = `<div class="fld wide"><label>Receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div></div>
     <div class="fld"><label>Date</label><input id="ds-d" type="date" value="${esc(d.date || '')}"></div>
     <div class="fld"><label>Amount (₱)</label><input id="ds-a" type="number" step="any" value="${esc(d.amount || '')}"></div>
     <div class="fld wide"><label>Description</label><input id="ds-desc" value="${esc(d.description || '')}" placeholder="e.g. Light bulbs for 3F hallway"></div>
@@ -2578,7 +2578,6 @@ async function dsSave(){
   if (!row.date) return toast('Set the date');
   if (!row.amount) return toast('Enter the amount');
   if (!row.description) return toast('Enter what it was for');
-  if (!proofPicked && !d.receipt_url && row.doc_type !== 'No receipt') return toast('Attach the receipt, or set Doc type to "No receipt"');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
     if (proofPicked) { btn.textContent = 'Uploading receipt…'; row.receipt_url = await uploadProof(proofPicked); }
