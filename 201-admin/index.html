@@ -292,6 +292,8 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 .sortlnk{font-size:12px;font-weight:700;color:var(--green-d);text-decoration:none;background:var(--green-l);padding:3px 10px;border-radius:20px}
 .dr{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink4)}
 .cov{font-size:13px;color:var(--ink3);margin:-8px 0 14px}
+#ov-kpis{grid-template-columns:repeat(4,1fr)}
+#fd-kpis:empty,#ds-kpis:empty{display:none}
 .cov a{color:var(--green-d);font-weight:700;margin-left:6px}
 .caret{color:var(--ink4);font-size:11px;display:inline-block;width:10px}
 tr.ds-det td{background:#FAFBFC;border-top:none}
@@ -339,7 +341,11 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
   #p-disb .hdr .tools select{flex:1 1 100%}
   #p-disb .hdr{margin-bottom:12px}
   #p-disb h3{font-size:15px}
-  #fd-kpis,#ds-kpis{display:block;margin-bottom:0}
+  #fd-kpis,#ds-kpis{display:none}
+  #ov-kpis{gap:10px;margin-bottom:16px;grid-template-columns:1fr 1fr}
+  #ov-kpis .kpi{padding:12px 14px}
+  #ov-kpis .kpi .v{font-size:18px}
+  #ov-kpis .kpi .s{font-size:11px}
   .msum .row3 .l{letter-spacing:0}
   #p-disb{padding-bottom:70px}
   .ds-fab{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:400;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--border);box-shadow:0 -4px 16px rgba(0,0,0,.06)}
@@ -471,6 +477,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
         <div class="tools"><label class="dr">From <input type="date" id="f-ds-from"></label><label class="dr">To <input type="date" id="f-ds-to"></label><select id="f-ds-show"><option value="">All expenses</option><option value="From fund">From fund</option><option value="Own pocket">Own pocket (for reimbursement)</option><option value="To reimburse">Own pocket — not yet reimbursed</option><option value="Reimbursed">Own pocket — reimbursed</option></select>
           <button class="btn ghost" id="btn-ds-bulk" onclick="dsReimburse()" style="display:none">Mark selected reimbursed</button><button class="btn ghost" onclick="fdForm()">+ Add fund</button><button class="btn" onclick="dsForm()">+ Add expense</button></div></div>
       <div id="ds-cov" class="cov"></div>
+      <div class="kpis" id="ov-kpis"></div>
       <h3 style="margin:0 0 8px;display:flex;align-items:center;gap:10px">Funds received <a href="#" id="fd-sort" class="sortlnk" onclick="fdSort();return false">Newest first ▼</a></h3>
       <div class="kpis" id="fd-kpis"></div>
       <div class="card tbl" id="fd-wrap" style="margin-bottom:22px"></div>
@@ -2518,6 +2525,7 @@ const DS_CHARGE = ['201 Brookland','BVI Admin','Realty','Personal'];
 let dsSel = new Set(), dsOpen = new Set(), dsAsc = false;
 function dsSort(){ dsAsc = !dsAsc; rDisb(); }
 let fdAsc = false;
+const dsOv = { fund: { rec: 0, cash: 0, asOf: '', n: 0 } };
 function fdSort(){ fdAsc = !fdAsc; rDisb(); }
 const dsSortLbl = () => dsAsc ? 'Oldest first ▲' : 'Newest first ▼';
 function dsExpand(id){ dsOpen.has(id) ? dsOpen.delete(id) : dsOpen.add(id); rDisb(); }
@@ -2532,7 +2540,7 @@ const fdName = f => f ? `${fmtDate(f.date)} · ${f.purpose || f.source || 'Fund'
 const fdById = id => (DB.Funds || []).find(f => f.id === id);
 const isMob = () => matchMedia('(max-width:640px)').matches;
 function rFundsMob(funds, rec, spent, open, cash, asOf){
-  $('fd-kpis').innerHTML = `<div class="card msum"><div class="l">Cash on hand · ${asOf}</div><div class="v" style="color:${cash < 0 ? 'var(--red)' : 'var(--green-d)'}">${peso(cash)}</div><div class="s">Received ${peso(rec)} · Liquidated ${peso(spent)}${open.length ? ` · ${open.length} open` : ''}</div></div>`;
+  if (0) $('fd-kpis').innerHTML = `<div class="card msum"><div class="l">Cash on hand · ${asOf}</div><div class="v" style="color:${cash < 0 ? 'var(--red)' : 'var(--green-d)'}">${peso(cash)}</div><div class="s">Received ${peso(rec)} · Liquidated ${peso(spent)}${open.length ? ` · ${open.length} open` : ''}</div></div>`;
   if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.</div>`; return; }
   $('fd-wrap').innerHTML = `<div class="mlist">${funds.map(f => { const sp = fdSpent(f.id), amt = num(f.amount), bal = amt - sp, pct = amt ? Math.min(100, sp / amt * 100) : 0;
     return `<div class="mrow" onclick="fdForm('${f.id}')"><div class="mt"><b>${esc(f.purpose || '—')}</b><b class="amt" style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal)}</b></div>
@@ -2541,7 +2549,7 @@ function rFundsMob(funds, rec, spent, open, cash, asOf){
       <div class="mb"><span class="ms" style="margin:0">Spent ${peso(sp)} of ${peso(amt)}</span>${f.proof_url ? `<span onclick="event.stopPropagation()">${proofThumb(f.proof_url)}</span>` : ''}<span style="margin-left:auto">${pill(fdStatus(f))}</span></div></div>`; }).join('')}</div>`;
 }
 function rDisbMob(rows, all, sum, ff, open, m){
-  $('ds-kpis').innerHTML = `<div class="card msum"><div class="row3"><div><div class="l">Total</div><div class="v">${peso(sum(all))}</div></div><div><div class="l">From funds</div><div class="v">${peso(sum(ff))}</div></div><div><div class="l">To reimburse</div><div class="v" style="${sum(open) ? 'color:var(--red)' : ''}">${peso(sum(open))}</div></div></div></div>`;
+  if (0) $('ds-kpis').innerHTML = `<div class="card msum"><div class="row3"><div><div class="l">Total</div><div class="v">${peso(sum(all))}</div></div><div><div class="l">From funds</div><div class="v">${peso(sum(ff))}</div></div><div><div class="l">To reimburse</div><div class="v" style="${sum(open) ? 'color:var(--red)' : ''}">${peso(sum(open))}</div></div></div></div>`;
   if (!rows.length) { $('ds-wrap').innerHTML = `<div class="empty">No expenses${m ? ' for ' + m : ''}.</div>`; return; }
   $('ds-wrap').innerHTML = `<div class="mlist">${rows.map(d => { const f = d.fund_id && fdById(d.fund_id);
     const src = d.fund_id ? (f ? (f.purpose || 'Fund') : 'Fund (deleted)') : `${d.paid_by || 'Out of pocket'} · out of pocket`;
@@ -2560,9 +2568,11 @@ function rFunds(m){
   const cash = (DB.Funds || []).filter(f => String(f.date) <= end).reduce((x, f) => x + num(f.amount), 0) - fx.filter(d => String(d.date) <= end).reduce((x, d) => x + num(d.amount), 0);
   const open = funds.filter(f => fdStatus(f) === 'Open'), over = funds.filter(f => fdStatus(f) === 'Over'), all = funds;
   const asOf = `as of ${fmtDate(end)}`;
+  dsOv.fund = { rec, cash, asOf, n: funds.length };
+  $('fd-kpis').innerHTML = '';
   if (isMob()) return rFundsMob(funds, rec, spent, open, cash, asOf);
   const k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
-  $('fd-kpis').innerHTML = k('Total received', peso(rec), `${all.length} fund${all.length === 1 ? '' : 's'}`) + k('Liquidated', peso(spent), `${spentIn.length} expense${spentIn.length === 1 ? '' : 's'} charged to funds`)
+  if (0) $('fd-kpis').innerHTML = k('Total received', peso(rec), `${all.length} fund${all.length === 1 ? '' : 's'}`) + k('Liquidated', peso(spent), `${spentIn.length} expense${spentIn.length === 1 ? '' : 's'} charged to funds`)
     + k('Cash on hand', peso(cash), `${asOf}${open.length ? ` · ${open.length} open` : ''}${over.length ? ` · ${over.length} over` : ''}`, cash < 0 ? 'bad' : 'good');
   if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.<br><br><button class="btn" onclick="fdForm()">+ Add fund</button></div>`; return; }
   $('fd-wrap').innerHTML = `<table class="condensed el-view"><tr><th style="cursor:pointer;white-space:nowrap" onclick="fdSort()" title="Sort by date">Date received ${fdAsc ? '▲' : '▼'}</th><th>Purpose</th><th>Released by</th><th>Mode</th><th class="num">Received</th><th class="num">Spent</th><th class="num">Balance</th><th>Status</th></tr>
@@ -2590,9 +2600,15 @@ function rDisb(){
   // cards follow both filters (dates + source), same as the table
   const sum = a => a.reduce((x, d) => x + num(d.amount), 0), open = rows.filter(dsOwed), done = rows.filter(d => !d.fund_id && d.status === 'Reimbursed'), ff = rows.filter(d => d.fund_id);
   const noRc = rows.filter(d => !d.receipt_url).length;
+  { const F = dsOv.fund, k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
+    $('ov-kpis').innerHTML = k('Funds received', peso(F.rec), `${F.n} fund${F.n === 1 ? '' : 's'}`)
+      + k('Total expenses', peso(sum(rows)), `${rows.length} item${rows.length === 1 ? '' : 's'}${noRc ? ` · ${noRc} without receipt` : ''}`)
+      + k('Cash on hand', peso(F.cash), F.asOf, F.cash < 0 ? 'bad' : 'good')
+      + k('To reimburse', peso(sum(open)), `own pocket · ${open.length} item${open.length === 1 ? '' : 's'}${done.length ? ` · ${peso(sum(done))} reimbursed` : ''}`, sum(open) ? 'bad' : '');
+    $('ds-kpis').innerHTML = ''; }
   if (isMob()) { $('btn-ds-bulk').style.display = 'none'; return rDisbMob(rows, rows, sum, ff, open, m); }
   const k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
-  $('ds-kpis').innerHTML = k('Total expenses', peso(sum(rows)), `${rows.length} item${rows.length === 1 ? '' : 's'}${noRc ? ` · ${noRc} without receipt` : ''}`)
+  if (0) $('ds-kpis').innerHTML = k('Total expenses', peso(sum(rows)), `${rows.length} item${rows.length === 1 ? '' : 's'}${noRc ? ` · ${noRc} without receipt` : ''}`)
     + k('From funds', peso(sum(ff)), `${ff.length} item${ff.length === 1 ? '' : 's'}`)
     + k('To reimburse', peso(sum(open)), `${open.length} item${open.length === 1 ? '' : 's'}`, sum(open) ? 'bad' : '') + k('Reimbursed', peso(sum(done)), `${done.length} item${done.length === 1 ? '' : 's'}`, 'good');
   dsSel = new Set([...dsSel].filter(id => rows.some(d => d.id === id && dsOwed(d))));
