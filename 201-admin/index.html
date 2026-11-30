@@ -468,7 +468,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
 
     <section class="pane" id="p-disb">
       <div class="hdr"><div><h1>Disbursements</h1></div>
-        <div class="tools"><label class="dr">From <input type="date" id="f-ds-from"></label><label class="dr">To <input type="date" id="f-ds-to"></label><select id="f-ds-show"><option value="">All</option><option value="From fund">From fund</option><option value="To reimburse">To reimburse</option><option value="Reimbursed">Reimbursed</option></select>
+        <div class="tools"><label class="dr">From <input type="date" id="f-ds-from"></label><label class="dr">To <input type="date" id="f-ds-to"></label><select id="f-ds-show"><option value="">All expenses</option><option value="From fund">From fund</option><option value="Own pocket">Own pocket (for reimbursement)</option><option value="To reimburse">Own pocket — not yet reimbursed</option><option value="Reimbursed">Own pocket — reimbursed</option></select>
           <button class="btn ghost" id="btn-ds-bulk" onclick="dsReimburse()" style="display:none">Mark selected reimbursed</button><button class="btn ghost" onclick="fdForm()">+ Add fund</button><button class="btn" onclick="dsForm()">+ Add expense</button></div></div>
       <div id="ds-cov" class="cov"></div>
       <h3 style="margin:0 0 8px;display:flex;align-items:center;gap:10px">Funds received <a href="#" id="fd-sort" class="sortlnk" onclick="fdSort();return false">Newest first ▼</a></h3>
@@ -2585,7 +2585,7 @@ function rDisb(){
   rFunds(m);
   const all = DB.Disbursements.filter(d => dsIn(d.date));
   const kind = d => d.fund_id ? 'From fund' : d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse';
-  const rows = all.filter(d => !show || kind(d) === show).sort((a, b) => (dsAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
+  const rows = all.filter(d => !show || kind(d) === show || (show === 'Own pocket' && !d.fund_id)).sort((a, b) => (dsAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
   $('ds-sort').textContent = dsSortLbl();
   const sum = a => a.reduce((x, d) => x + num(d.amount), 0), open = all.filter(dsOwed), done = all.filter(d => !d.fund_id && d.status === 'Reimbursed'), ff = all.filter(d => d.fund_id);
   const noRc = all.filter(d => !d.receipt_url).length;
