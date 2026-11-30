@@ -285,6 +285,52 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 #app .grid2 td .muted{max-width:200px!important}
 #app td:not(.soa-doc *) br{display:none}
 #app .bill-tbl td:first-child{max-width:none!important}
+
+/* ── Disbursements: mobile list view + full-screen forms on phones ── */
+.ds-fab{display:none}
+.mlist{display:flex;flex-direction:column}
+.mrow{padding:12px 14px;border-bottom:1px solid #EEF1F4;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.mrow:last-child{border-bottom:none}
+.mrow:active{background:var(--green-l)}
+.mrow .mt{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.mrow .mt b{font-size:15px}
+.mrow .mt .amt{font-variant-numeric:tabular-nums;white-space:nowrap}
+.mrow .ms{font-size:12.5px;color:var(--ink4);margin-top:3px}
+.mrow .mb{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.mrow .mb .btn{margin-left:auto}
+.mrow .tag{font-size:11px;font-weight:700;padding:3px 8px;border-radius:20px;background:#EEF1F4;color:var(--ink3)}
+.mrow .tag.warn{background:var(--amber-l);color:var(--amber)}
+.mbar{height:6px;border-radius:6px;background:#EEF1F4;overflow:hidden;margin-top:9px}
+.mbar i{display:block;height:100%;background:var(--green-d);border-radius:6px}
+.mbar i.over{background:var(--red)}
+.msum{padding:14px 16px;margin-bottom:14px}
+.msum .l{font-size:11px;font-weight:700;color:var(--ink4);text-transform:uppercase;letter-spacing:.05em}
+.msum .v{font-size:26px;font-weight:800;margin-top:2px}
+.msum .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.msum .row3 .v{font-size:16px}
+.msum .s{font-size:12px;color:var(--ink3);margin-top:4px}
+@media (max-width:640px){
+  #p-disb .hdr .tools .btn{display:none}
+  #p-disb .hdr .tools{width:100%;flex-wrap:nowrap}
+  #p-disb .hdr .tools input,#p-disb .hdr .tools select{flex:1;min-width:0}
+  #p-disb .hdr{margin-bottom:12px}
+  #p-disb h3{font-size:15px}
+  #fd-kpis,#ds-kpis{display:block;margin-bottom:0}
+  .msum .row3 .l{letter-spacing:0}
+  #p-disb{padding-bottom:70px}
+  .ds-fab{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:400;gap:10px;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--border);box-shadow:0 -4px 16px rgba(0,0,0,.06)}
+  .ds-fab .btn{flex:1;justify-content:center;padding:13px;font-size:15px}
+  .ovl{padding:0;align-items:stretch}
+  .modal,.modal.wide{max-width:none;min-height:100%;border-radius:0;display:flex;flex-direction:column}
+  .modal header{position:sticky;top:0;background:#fff;z-index:2}
+  .modal .body{flex:1;grid-template-columns:1fr 1fr;align-content:start}
+  .modal .body > .fld{grid-column:1/-1}
+  .modal .body > .fld.half{grid-column:auto}
+  .modal .body > .fld.rc{order:99}
+  .modal footer{position:sticky;bottom:0;background:#fff;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+  .modal footer > .btn{flex:1;justify-content:center;padding:12px}
+  .fld input,.fld select,.fld textarea{font-size:16px;padding:11px 12px}
+}
 </style>
 </head>
 <body>
@@ -409,6 +455,7 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
       <h3 style="margin:0 0 8px">Expenses</h3>
       <div class="kpis" id="ds-kpis"></div>
       <div class="card tbl" id="ds-wrap"></div>
+      <div class="ds-fab"><button class="btn ghost" onclick="fdForm()">+ Fund</button><button class="btn" onclick="dsForm()">+ Expense</button></div>
     </section>
 
     <section class="pane" id="p-payables">
@@ -2453,10 +2500,31 @@ const fdBal = f => num(f.amount) - fdSpent(f.id);
 const fdStatus = f => { const b = Math.round(fdBal(f) * 100) / 100; return b === 0 ? 'Liquidated' : b < 0 ? 'Over' : 'Open'; };
 const fdName = f => f ? `${fmtDate(f.date)} · ${f.purpose || f.source || 'Fund'}` : '';
 const fdById = id => (DB.Funds || []).find(f => f.id === id);
+const isMob = () => matchMedia('(max-width:640px)').matches;
+function rFundsMob(funds, rec, spent, open){
+  $('fd-kpis').innerHTML = `<div class="card msum"><div class="l">Cash on hand</div><div class="v" style="color:${rec - spent < 0 ? 'var(--red)' : 'var(--green-d)'}">${peso(rec - spent)}</div><div class="s">Received ${peso(rec)} · Liquidated ${peso(spent)} · ${open.length} open</div></div>`;
+  if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.</div>`; return; }
+  $('fd-wrap').innerHTML = `<div class="mlist">${funds.map(f => { const sp = fdSpent(f.id), amt = num(f.amount), bal = amt - sp, pct = amt ? Math.min(100, sp / amt * 100) : 0;
+    return `<div class="mrow" onclick="fdForm('${f.id}')"><div class="mt"><b>${esc(f.purpose || '—')}</b><b class="amt" style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal)}</b></div>
+      <div class="ms">${fmtDate(f.date)}${f.mode ? ' · ' + esc(f.mode) : ''}${f.source ? ' · ' + esc(f.source) : ''}</div>
+      <div class="mbar"><i class="${bal < 0 ? 'over' : ''}" style="width:${bal < 0 ? 100 : pct}%"></i></div>
+      <div class="mb"><span class="ms" style="margin:0">Spent ${peso(sp)} of ${peso(amt)}</span><span style="margin-left:auto">${pill(fdStatus(f))}</span></div></div>`; }).join('')}</div>`;
+}
+function rDisbMob(rows, all, sum, ff, open, m){
+  $('ds-kpis').innerHTML = `<div class="card msum"><div class="row3"><div><div class="l">Total</div><div class="v">${peso(sum(all))}</div></div><div><div class="l">From funds</div><div class="v">${peso(sum(ff))}</div></div><div><div class="l">To reimburse</div><div class="v" style="${sum(open) ? 'color:var(--red)' : ''}">${peso(sum(open))}</div></div></div></div>`;
+  if (!rows.length) { $('ds-wrap').innerHTML = `<div class="empty">No expenses${m ? ' in ' + fmtMonth(m) : ''}.</div>`; return; }
+  $('ds-wrap').innerHTML = `<div class="mlist">${rows.map(d => { const f = d.fund_id && fdById(d.fund_id);
+    const src = d.fund_id ? (f ? (f.purpose || 'Fund') : 'Fund (deleted)') : `${d.paid_by || 'Out of pocket'} · out of pocket`;
+    return `<div class="mrow" onclick="dsForm('${d.id}')"><div class="mt"><b>${esc(d.description)}</b><b class="amt">${peso(num(d.amount))}</b></div>
+      <div class="ms">${fmtDate(d.date)} · ${esc(d.category || '')} · ${esc(src)}</div>
+      <div class="mb">${d.doc_type ? `<span class="tag ${d.doc_type === 'No receipt' ? 'warn' : ''}">${esc(d.doc_type)}${d.doc_no ? ' #' + esc(d.doc_no) : ''}</span>` : ''}${d.receipt_url ? `<span onclick="event.stopPropagation()">${proofThumb(d.receipt_url)}</span>` : d.doc_type && d.doc_type !== 'No receipt' ? `<span class="tag warn">no photo</span>` : ''}
+      ${d.fund_id ? `<span style="margin-left:auto">${pill('From fund')}</span>` : d.status === 'Reimbursed' ? `<span style="margin-left:auto">${pill('Paid')}</span>` : `<button class="btn sm" onclick="event.stopPropagation();dsReimburse(['${d.id}'])">Reimburse</button>`}</div></div>`; }).join('')}</div>`;
+}
 function rFunds(m){
   const funds = (DB.Funds || []).filter(f => !m || String(f.date).slice(0, 7) === m || fdStatus(f) !== 'Liquidated').sort((a, b) => String(b.date).localeCompare(a.date));
   const all = DB.Funds || [], rec = all.reduce((x, f) => x + num(f.amount), 0), spent = all.reduce((x, f) => x + fdSpent(f.id), 0), open = all.filter(f => fdStatus(f) === 'Open');
   const over = all.filter(f => fdStatus(f) === 'Over');
+  if (isMob()) return rFundsMob(funds, rec, spent, open);
   const k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
   $('fd-kpis').innerHTML = k('Total received', peso(rec), `${all.length} fund${all.length === 1 ? '' : 's'}`) + k('Liquidated', peso(spent), 'charged to funds')
     + k('Cash on hand', peso(rec - spent), `${open.length} open fund${open.length === 1 ? '' : 's'}${over.length ? ` · ${over.length} over` : ''}`, rec - spent < 0 ? 'bad' : 'good');
@@ -2475,6 +2543,7 @@ function rDisb(){
   const rows = all.filter(d => !show || kind(d) === show).sort((a, b) => String(b.date).localeCompare(a.date));
   const sum = a => a.reduce((x, d) => x + num(d.amount), 0), open = all.filter(dsOwed), done = all.filter(d => !d.fund_id && d.status === 'Reimbursed'), ff = all.filter(d => d.fund_id);
   const noRc = all.filter(d => !d.receipt_url).length;
+  if (isMob()) { $('btn-ds-bulk').style.display = 'none'; return rDisbMob(rows, all, sum, ff, open, m); }
   const k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
   $('ds-kpis').innerHTML = k('Total expenses', peso(sum(all)), `${all.length} item${all.length === 1 ? '' : 's'}${noRc ? ` · ${noRc} without receipt` : ''}`)
     + k('From funds', peso(sum(ff)), `${ff.length} item${ff.length === 1 ? '' : 's'}`)
@@ -2498,12 +2567,12 @@ function fdForm(id){
   const items = id ? DB.Disbursements.filter(d => d.fund_id === id).sort((a, b) => String(a.date).localeCompare(b.date)) : [];
   $('modal').classList.remove('wide'); $('m-body').className = 'body';
   $('m-title').textContent = id ? `Fund · ${pill(fdStatus(f)).replace(/<[^>]+>/g, '')}` : 'Add fund received';
-  $('m-body').innerHTML = `<div class="fld"><label>Date received</label><input id="fd-d" type="date" value="${esc(f.date || '')}"></div>
-    <div class="fld"><label>Amount received (₱)</label><input id="fd-a" type="number" step="any" value="${esc(f.amount || '')}"></div>
+  $('m-body').innerHTML = `<div class="fld half"><label>Date received</label><input id="fd-d" type="date" value="${esc(f.date || '')}"></div>
+    <div class="fld half"><label>Amount received (₱)</label><input id="fd-a" type="number" step="any" inputmode="decimal" value="${esc(f.amount || '')}"></div>
     <div class="fld wide"><label>Purpose</label><input id="fd-p" value="${esc(f.purpose || '')}" placeholder="e.g. Petty cash — December, 3F hallway repair"></div>
-    <div class="fld"><label>Released by</label><input id="fd-s" list="fd-srcs" value="${esc(f.source || '')}"><datalist id="fd-srcs">${[...new Set((DB.Funds || []).map(x => x.source).filter(Boolean).concat(['France']))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
-    <div class="fld"><label>Mode of disbursement</label><select id="fd-m">${opts(['Cash','Bank transfer','Check'], f.mode || 'Cash')}</select></div>
-    <div class="fld wide"><label>Proof (optional — transfer receipt or signed voucher)</label>${proofZone(f.proof_url)}</div>
+    <div class="fld half"><label>Released by</label><input id="fd-s" list="fd-srcs" value="${esc(f.source || '')}"><datalist id="fd-srcs">${[...new Set((DB.Funds || []).map(x => x.source).filter(Boolean).concat(['France']))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+    <div class="fld half"><label>Mode of disbursement</label><select id="fd-m">${opts(['Cash','Bank transfer','Check'], f.mode || 'Cash')}</select></div>
+    <div class="fld wide rc"><label>Proof (optional — transfer receipt or signed voucher)</label>${proofZone(f.proof_url)}</div>
     <div class="fld wide"><label>Notes</label><input id="fd-n" value="${esc(f.notes || '')}"></div>
     ${id ? `<div class="fld wide"><label>Liquidation · ${items.length} expense${items.length === 1 ? '' : 's'}</label><div class="muted" style="font-size:13px;line-height:1.7">${items.length ? items.map(d => `${fmtDate(d.date)} · ${esc(d.description)} · <b>${peso(num(d.amount))}</b>${d.doc_type ? ` · ${esc(d.doc_type)}${d.doc_no ? ' #' + esc(d.doc_no) : ''}` : ''}`).join('<br>') : 'No expenses charged yet.'}<br><b>Received ${peso(num(f.amount))} · Spent ${peso(fdSpent(id))} · Balance ${peso(fdBal(f))}</b></div></div>` : ''}`;
   wireProofZone(); window.onProofSet = null;
@@ -2536,15 +2605,15 @@ function dsForm(id, preset){
   editing = { ds: id || '' };
   $('modal').classList.remove('wide'); $('m-body').className = 'body';
   $('m-title').textContent = id ? 'Expense' : 'Add expense';
-  $('m-body').innerHTML = `<div class="fld wide"><label>Receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div></div>
-    <div class="fld"><label>Date</label><input id="ds-d" type="date" value="${esc(d.date || '')}"></div>
-    <div class="fld"><label>Amount (₱)</label><input id="ds-a" type="number" step="any" value="${esc(d.amount || '')}"></div>
+  $('m-body').innerHTML = `<div class="fld wide rc"><label>Receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div></div>
+    <div class="fld half"><label>Amount (₱)</label><input id="ds-a" type="number" step="any" inputmode="decimal" value="${esc(d.amount || '')}"></div>
+    <div class="fld half"><label>Date</label><input id="ds-d" type="date" value="${esc(d.date || '')}"></div>
     <div class="fld wide"><label>Description</label><input id="ds-desc" value="${esc(d.description || '')}" placeholder="e.g. Light bulbs for 3F hallway"></div>
-    <div class="fld wide"><label>Charge to</label><select id="ds-f"><option value="">Out of pocket — to reimburse</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(fdName(f))} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
-    <div class="fld"><label>Doc type</label><select id="ds-dt">${opts(DS_DOCS, d.doc_type || '', '—')}</select></div>
-    <div class="fld"><label>OR / AR no.</label><input id="ds-dn" value="${esc(d.doc_no || '')}"></div>
-    <div class="fld"><label>Category</label><select id="ds-c">${opts(DS_CATS, d.category || 'Supplies')}</select></div>
-    <div class="fld"><label>Store / vendor</label><input id="ds-v" value="${esc(d.vendor || '')}"></div>
+    <div class="fld wide"><label>Charge to</label><select id="ds-f"><option value="">Out of pocket — to reimburse</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
+    <div class="fld half"><label>Doc type</label><select id="ds-dt">${opts(DS_DOCS, d.doc_type || '', '—')}</select></div>
+    <div class="fld half"><label>OR / AR no.</label><input id="ds-dn" inputmode="numeric" value="${esc(d.doc_no || '')}"></div>
+    <div class="fld half"><label>Category</label><select id="ds-c">${opts(DS_CATS, d.category || 'Supplies')}</select></div>
+    <div class="fld half"><label>Store / vendor</label><input id="ds-v" value="${esc(d.vendor || '')}"></div>
     <div class="fld"><label>Paid by</label><input id="ds-p" list="ds-payers" value="${esc(d.paid_by || '')}"><datalist id="ds-payers">${[...new Set(DB.Disbursements.map(x => x.paid_by).filter(Boolean).concat(['Ella','France']))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
     <div class="fld wide"><label>Remarks</label><input id="ds-n" value="${esc(d.notes || '')}"></div>`;
   wireProofZone();
@@ -3694,6 +3763,7 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => showTab(b.datas
 $('f-el-period').addEventListener('change', () => { $('f-el-period').dataset.p = ''; render(); });
 $('f-wh-month').addEventListener('change', render);
 $('r-bill-date').addEventListener('change', render);
+matchMedia('(max-width:640px)').addEventListener('change', () => { if (tab === 'disb') render(); });
 $('f-ds-month').addEventListener('change', render); $('f-ds-show').addEventListener('change', render);
 $('f-bill-period').addEventListener('change', () => { $('r-bill-date').dataset.p = ''; render(); });
 ['r-elec','r-water','r-bill-date'].forEach(id => $(id).addEventListener('change', rBilling));
