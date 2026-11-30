@@ -2587,11 +2587,12 @@ function rDisb(){
   const kind = d => d.fund_id ? 'From fund' : d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse';
   const rows = all.filter(d => !show || kind(d) === show || (show === 'Own pocket' && !d.fund_id)).sort((a, b) => (dsAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
   $('ds-sort').textContent = dsSortLbl();
-  const sum = a => a.reduce((x, d) => x + num(d.amount), 0), open = all.filter(dsOwed), done = all.filter(d => !d.fund_id && d.status === 'Reimbursed'), ff = all.filter(d => d.fund_id);
-  const noRc = all.filter(d => !d.receipt_url).length;
-  if (isMob()) { $('btn-ds-bulk').style.display = 'none'; return rDisbMob(rows, all, sum, ff, open, m); }
+  // cards follow both filters (dates + source), same as the table
+  const sum = a => a.reduce((x, d) => x + num(d.amount), 0), open = rows.filter(dsOwed), done = rows.filter(d => !d.fund_id && d.status === 'Reimbursed'), ff = rows.filter(d => d.fund_id);
+  const noRc = rows.filter(d => !d.receipt_url).length;
+  if (isMob()) { $('btn-ds-bulk').style.display = 'none'; return rDisbMob(rows, rows, sum, ff, open, m); }
   const k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
-  $('ds-kpis').innerHTML = k('Total expenses', peso(sum(all)), `${all.length} item${all.length === 1 ? '' : 's'}${noRc ? ` · ${noRc} without receipt` : ''}`)
+  $('ds-kpis').innerHTML = k('Total expenses', peso(sum(rows)), `${rows.length} item${rows.length === 1 ? '' : 's'}${noRc ? ` · ${noRc} without receipt` : ''}`)
     + k('From funds', peso(sum(ff)), `${ff.length} item${ff.length === 1 ? '' : 's'}`)
     + k('To reimburse', peso(sum(open)), `${open.length} item${open.length === 1 ? '' : 's'}`, sum(open) ? 'bad' : '') + k('Reimbursed', peso(sum(done)), `${done.length} item${done.length === 1 ? '' : 's'}`, 'good');
   dsSel = new Set([...dsSel].filter(id => rows.some(d => d.id === id && dsOwed(d))));
