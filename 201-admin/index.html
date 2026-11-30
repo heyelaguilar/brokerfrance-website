@@ -289,6 +289,10 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 /* ── Disbursements: mobile list view + full-screen forms on phones ── */
 .ds-fab{display:none}
 .modal.narrow{max-width:480px}
+/* every form: one column, top to bottom (wide modals with tables keep their layout) */
+.modal:not(.wide){max-width:520px}
+.modal:not(.wide) .body{grid-template-columns:1fr}
+.modal .body > .fld.rc{order:99}
 .mlist{display:flex;flex-direction:column}
 .mrow{padding:12px 14px;border-bottom:1px solid #EEF1F4;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .mrow:last-child{border-bottom:none}
@@ -324,10 +328,7 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
   .ovl{padding:0;align-items:stretch}
   .modal,.modal.wide{max-width:none;min-height:100%;border-radius:0;display:flex;flex-direction:column}
   .modal header{position:sticky;top:0;background:#fff;z-index:2}
-  .modal .body{flex:1;grid-template-columns:1fr 1fr;align-content:start}
-  .modal .body > .fld{grid-column:1/-1}
-  .modal .body > .fld.half{grid-column:auto}
-  .modal .body > .fld.rc{order:99}
+  .modal .body{flex:1;align-content:start}
   .modal footer{position:sticky;bottom:0;background:#fff;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
   .modal footer > .btn{flex:1;justify-content:center;padding:12px}
   .fld input,.fld select,.fld textarea{font-size:16px;padding:11px 12px}
@@ -2509,7 +2510,7 @@ function rFundsMob(funds, rec, spent, open){
     return `<div class="mrow" onclick="fdForm('${f.id}')"><div class="mt"><b>${esc(f.purpose || '—')}</b><b class="amt" style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal)}</b></div>
       <div class="ms">${fmtDate(f.date)}${f.mode ? ' · ' + esc(f.mode) : ''}${f.source ? ' · ' + esc(f.source) : ''}</div>
       <div class="mbar"><i class="${bal < 0 ? 'over' : ''}" style="width:${bal < 0 ? 100 : pct}%"></i></div>
-      <div class="mb"><span class="ms" style="margin:0">Spent ${peso(sp)} of ${peso(amt)}</span><span style="margin-left:auto">${pill(fdStatus(f))}</span></div></div>`; }).join('')}</div>`;
+      <div class="mb"><span class="ms" style="margin:0">Spent ${peso(sp)} of ${peso(amt)}</span>${f.proof_url ? `<span onclick="event.stopPropagation()">${proofThumb(f.proof_url)}</span>` : ''}<span style="margin-left:auto">${pill(fdStatus(f))}</span></div></div>`; }).join('')}</div>`;
 }
 function rDisbMob(rows, all, sum, ff, open, m){
   $('ds-kpis').innerHTML = `<div class="card msum"><div class="row3"><div><div class="l">Total</div><div class="v">${peso(sum(all))}</div></div><div><div class="l">From funds</div><div class="v">${peso(sum(ff))}</div></div><div><div class="l">To reimburse</div><div class="v" style="${sum(open) ? 'color:var(--red)' : ''}">${peso(sum(open))}</div></div></div></div>`;
@@ -2532,7 +2533,7 @@ function rFunds(m){
   if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.<br><br><button class="btn" onclick="fdForm()">+ Add fund</button></div>`; return; }
   $('fd-wrap').innerHTML = `<table class="condensed el-view"><tr><th>Date received</th><th>Purpose</th><th>Released by</th><th>Mode</th><th class="num">Received</th><th class="num">Spent</th><th class="num">Balance</th><th>Status</th></tr>
     ${funds.map(f => { const sp = fdSpent(f.id), bal = num(f.amount) - sp, n = DB.Disbursements.filter(d => d.fund_id === f.id).length;
-      return `<tr style="cursor:pointer" onclick="fdForm('${f.id}')"><td style="white-space:nowrap">${fmtDate(f.date)}</td><td><b>${esc(f.purpose || '—')}</b></td><td>${esc(f.source || '')}</td><td>${esc(f.mode || '')}</td>
+      return `<tr style="cursor:pointer" onclick="fdForm('${f.id}')"><td style="white-space:nowrap">${fmtDate(f.date)}</td><td><b>${esc(f.purpose || '—')}</b>${f.proof_url ? `<span onclick="event.stopPropagation()" style="margin-left:6px">${proofThumb(f.proof_url)}</span>` : ''}</td><td>${esc(f.source || '')}</td><td>${esc(f.mode || '')}</td>
       <td class="num">${peso(num(f.amount)).slice(1)}</td><td class="num">${peso(sp).slice(1)}<div class="muted">${n} item${n === 1 ? '' : 's'}</div></td><td class="num"><b style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal).slice(1)}</b></td><td>${pill(fdStatus(f))}</td></tr>`; }).join('')}</table>`;
 }
 function rDisb(){
@@ -2573,8 +2574,9 @@ function fdForm(id){
     <div class="fld wide"><label>Purpose</label><input id="fd-p" value="${esc(f.purpose || '')}" placeholder="e.g. Petty cash — December"></div>
     <div class="fld wide"><label>Released by</label><input id="fd-s" list="fd-srcs" value="${esc(f.source || '')}"><datalist id="fd-srcs">${[...new Set((DB.Funds || []).map(x => x.source).filter(Boolean).concat(['France']))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
     <div class="fld wide"><label>Mode of disbursement</label><select id="fd-m">${opts(['Cash','Bank transfer','Check'], f.mode || 'Cash')}</select></div>
+    <div class="fld wide"><label>Upload (optional — transfer receipt, voucher or photo of cash)</label>${proofZone(f.proof_url)}</div>
     ${id ? `<div class="fld wide"><label>Liquidation · ${items.length} expense${items.length === 1 ? '' : 's'}</label><div class="muted" style="font-size:13px;line-height:1.7">${items.length ? items.map(d => `${fmtDate(d.date)} · ${esc(d.description)} · <b>${peso(num(d.amount))}</b>${d.doc_type ? ` · ${esc(d.doc_type)}${d.doc_no ? ' #' + esc(d.doc_no) : ''}` : ''}`).join('<br>') : 'No expenses charged yet.'}<br><b>Received ${peso(num(f.amount))} · Spent ${peso(fdSpent(id))} · Balance ${peso(fdBal(f))}</b></div></div>` : ''}`;
-  window.onProofSet = null;
+  wireProofZone(); window.onProofSet = null;
   $('m-foot').innerHTML = `<div class="left">${id ? `<button class="btn danger" onclick="fdDel('${id}')">Delete</button>` : ''}</div>${id ? `<button class="btn ghost" onclick="closeForm();dsForm('',{fund_id:'${id}'})">+ Expense</button>` : ''}<button class="btn ghost" onclick="closeForm()">Cancel</button><button class="btn" id="m-save" onclick="fdSave()">Save</button>`;
   $('ovl').classList.add('on');
 }
@@ -2586,6 +2588,7 @@ async function fdSave(){
   if (!row.purpose) return toast('Enter what the fund is for');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
+    if (proofPicked) { btn.textContent = 'Uploading…'; row.proof_url = await uploadProof(proofPicked); }
     await save('Funds', row);
     closeForm(); render(); toast('Fund saved');
   } catch(e){ btn.disabled = false; btn.textContent = 'Save'; toast('Save failed: ' + e.message); }
@@ -3588,7 +3591,7 @@ async function saveSettings(){
 function openForm(t, id, preset){
   const r = id ? {...byId(t,id)} : {...defaults(t), ...(preset||{})};
   editing = {t, id};
-  $('modal').classList.toggle('wide', t === 'Tenants'); $('m-body').className = 'body';
+  $('modal').classList.remove('wide'); $('m-body').className = 'body';
   $('m-title').textContent = (id ? 'Edit ' : 'New ') + FORMS[t].title.toLowerCase();
   $('m-body').innerHTML = FORMS[t].fields.map(([k,l,type,o,wide]) => {
     if (k === 'h') return `<div class="sub" style="padding-top:6px;border-top:${l==='Tenant'?'none':'1px solid var(--border)'}"><h4 style="margin:0">${esc(l)}</h4></div>`;
