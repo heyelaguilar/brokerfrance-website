@@ -292,7 +292,10 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 .sortlnk{font-size:12px;font-weight:700;color:var(--green-d);text-decoration:none;background:var(--green-l);padding:3px 10px;border-radius:20px}
 .dr{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink4)}
 .cov{font-size:13px;color:var(--ink3);margin:-8px 0 14px}
-#ov-kpis{grid-template-columns:repeat(4,1fr)}
+#ov-kpis{grid-template-columns:repeat(5,1fr)}
+#ov-kpis .kpi.net{border:2px solid currentColor}
+#ov-kpis .kpi.net.bad{color:var(--red)}#ov-kpis .kpi.net.good{color:var(--green-d)}
+#ov-kpis .kpi.net .l,#ov-kpis .kpi.net .s{color:var(--ink3)}
 #fd-kpis:empty,#ds-kpis:empty{display:none}
 .cov a{color:var(--green-d);font-weight:700;margin-left:6px}
 .caret{color:var(--ink4);font-size:11px;display:inline-block;width:10px}
@@ -343,6 +346,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
   #p-disb h3{font-size:15px}
   #fd-kpis,#ds-kpis{display:none}
   #ov-kpis{gap:10px;margin-bottom:16px;grid-template-columns:1fr 1fr}
+  #ov-kpis .kpi.net{grid-column:1/-1}
   #ov-kpis .kpi{padding:12px 14px}
   #ov-kpis .kpi .v{font-size:18px}
   #ov-kpis .kpi .s{font-size:11px}
@@ -2604,7 +2608,11 @@ function rDisb(){
     $('ov-kpis').innerHTML = k('Funds received', peso(F.rec), `${F.n} fund${F.n === 1 ? '' : 's'}`)
       + k('Total expenses', peso(sum(rows)), `${rows.length} item${rows.length === 1 ? '' : 's'}${noRc ? ` · ${noRc} without receipt` : ''}`)
       + k('Cash on hand', peso(F.cash), F.asOf, F.cash < 0 ? 'bad' : 'good')
-      + k('To reimburse', peso(sum(open)), `own pocket · ${open.length} item${open.length === 1 ? '' : 's'}${done.length ? ` · ${peso(sum(done))} reimbursed` : ''}`, sum(open) ? 'bad' : '');
+      + k('To reimburse', peso(sum(open)), `own pocket · ${open.length} item${open.length === 1 ? '' : 's'}${done.length ? ` · ${peso(sum(done))} reimbursed` : ''}`, sum(open) ? 'bad' : '')
+      // net: own-pocket spending still owed, offset by the fund cash still on hand
+      + (() => { const net = Math.round((sum(open) - F.cash) * 100) / 100;
+          return net >= 0 ? k('For reimbursement', peso(net), `${peso(sum(open))} to reimburse − ${peso(F.cash)} cash on hand`, net ? 'bad net' : 'good net')
+                          : k('Cash to return', peso(-net), `${peso(F.cash)} cash on hand − ${peso(sum(open))} to reimburse`, 'good net'); })();
     $('ds-kpis').innerHTML = ''; }
   if (isMob()) { $('btn-ds-bulk').style.display = 'none'; return rDisbMob(rows, rows, sum, ff, open, m); }
   const k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
