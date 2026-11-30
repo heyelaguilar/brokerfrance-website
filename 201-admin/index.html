@@ -289,6 +289,19 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 /* ── Disbursements: mobile list view + full-screen forms on phones ── */
 .ds-fab{display:none}
 .modal.narrow{max-width:480px}
+#lt-ovl{display:none;position:fixed;inset:0;z-index:3000;background:rgba(15,23,32,.72);padding:24px}
+#lt-ovl.on{display:flex;justify-content:center}
+.lt-box{background:#fff;border-radius:14px;max-width:760px;width:100%;display:flex;flex-direction:column;overflow:hidden}
+.lt-hd{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.lt-hd .muted{flex:1;font-size:12.5px;min-width:160px}
+.lt-scroll{overflow:auto;flex:1;background:#F3F5F7;padding:12px}
+.lt-pg{position:relative;margin:0 auto;max-width:100%}
+.lt-pg img{display:block;width:100%;height:auto;user-select:none;-webkit-user-select:none;pointer-events:none}
+.lt-layer{position:absolute;inset:0;line-height:1;white-space:pre}
+.lt-layer span{position:absolute;color:transparent;transform-origin:0 0;cursor:text;user-select:text;-webkit-user-select:text;white-space:pre}
+.lt-layer{color:transparent;font-size:0}
+.lt-layer span::selection{background:rgba(0,122,255,.35);color:transparent}
+@media (max-width:640px){#lt-ovl{padding:0}.lt-box{border-radius:0}}
 .sortlnk{font-size:12px;font-weight:700;color:var(--green-d);text-decoration:none;background:var(--green-l);padding:3px 10px;border-radius:20px}
 .dr{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink4)}
 .cov{font-size:13px;color:var(--ink3);margin:-8px 0 14px}
@@ -2560,7 +2573,7 @@ function rDisbMob(rows, all, sum, ff, open, m){
     return `<div class="mrow" onclick="dsExpand('${d.id}')"><div class="mt"><b>${esc(d.description)}</b><b class="amt">${peso(num(d.amount))}</b></div>
       <div class="ms">${fmtDate(d.date)}${d.charge_to ? ' · ' + esc(d.charge_to) : ''} · ${esc(src)}</div>
       <div class="mb">${d.receipt_url ? `<span onclick="event.stopPropagation()">${proofThumb(d.receipt_url)}</span>` : `<span class="tag">no photo</span>`}
-      ${d.fund_id ? `<span style="margin-left:auto">${pill('From fund')}</span>` : d.status === 'Reimbursed' ? `<span style="margin-left:auto">${pill('Paid')}</span>` : `<button class="btn sm" onclick="event.stopPropagation();dsReimburse(['${d.id}'])">Reimburse</button>`}</div>${dsOpen.has(d.id) ? `<div class="bir" onclick="event.stopPropagation()">${dsBir(d)}<div class="act"><button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div>` : ''}</div>`; }).join('')}</div>`;
+      ${d.fund_id ? `<span style="margin-left:auto">${pill('From fund')}</span>` : d.status === 'Reimbursed' ? `<span style="margin-left:auto">${pill('Paid')}</span>` : `<button class="btn sm" onclick="event.stopPropagation();dsReimburse(['${d.id}'])">Reimburse</button>`}</div>${dsOpen.has(d.id) ? `<div class="bir" onclick="event.stopPropagation()">${dsBir(d)}<div class="act">${d.receipt_url ? `<button class="btn sm ghost" onclick="ltOpen('${esc(d.receipt_url)}')">Select text</button> ` : ''}<button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div>` : ''}</div>`; }).join('')}</div>`;
 }
 function rFunds(m){
   const funds = (DB.Funds || []).filter(f => dsIn(f.date)).sort((a, b) => (fdAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
@@ -2629,7 +2642,7 @@ function rDisb(){
       <td style="white-space:nowrap">${fmtDate(d.date)}</td><td><span class="caret">${dsOpen.has(d.id) ? '▾' : '▸'}</span> <b>${esc(d.description)}</b></td><td>${esc(d.charge_to || '')}</td>
       <td>${d.fund_id ? `${esc(f ? fdName(f) : 'Fund (deleted)')}` : `${esc(d.paid_by || '')}<div class="muted">out of pocket</div>`}</td>
       <td class="num"><b>${peso(num(d.amount)).slice(1)}</b></td><td onclick="event.stopPropagation()">${proofThumb(d.receipt_url, `dsForm('${d.id}')`)}</td>
-      <td onclick="event.stopPropagation()">${d.fund_id ? pill('From fund') : d.status === 'Reimbursed' ? `<a href="#" class="paid" style="text-decoration:none" onclick="dsReimburse(['${d.id}']);return false">${fmtDate(d.reimbursed_date)}</a> ${d.reimbursed_proof ? proofThumb(d.reimbursed_proof) : ''}` : `<button class="btn sm" onclick="dsReimburse(['${d.id}'])">Reimburse</button>`}</td></tr>${dsOpen.has(d.id) ? `<tr class="ds-det"><td></td><td colspan="7"><div class="bir">${dsBir(d)}<div class="act"><button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div></td></tr>` : ''}`; }).join('')}
+      <td onclick="event.stopPropagation()">${d.fund_id ? pill('From fund') : d.status === 'Reimbursed' ? `<a href="#" class="paid" style="text-decoration:none" onclick="dsReimburse(['${d.id}']);return false">${fmtDate(d.reimbursed_date)}</a> ${d.reimbursed_proof ? proofThumb(d.reimbursed_proof) : ''}` : `<button class="btn sm" onclick="dsReimburse(['${d.id}'])">Reimburse</button>`}</td></tr>${dsOpen.has(d.id) ? `<tr class="ds-det"><td></td><td colspan="7"><div class="bir">${dsBir(d)}<div class="act">${d.receipt_url ? `<button class="btn sm ghost" onclick="ltOpen('${esc(d.receipt_url)}')">Select text</button> ` : ''}<button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div></td></tr>` : ''}`; }).join('')}
     <tr style="background:var(--green-l)"><td></td><td colspan="4"><b>Total</b> <span class="muted">${rows.length} items</span></td><td class="num"><b>${peso(sum(rows)).slice(1)}</b></td><td colspan="2"></td></tr></table>`;
 }
 function fdForm(id){
@@ -2670,6 +2683,7 @@ async function fdDel(id){
 }
 function dsToggle(id, on){ on ? dsSel.add(id) : dsSel.delete(id); rDisb(); }
 function dsForm(id, preset){
+  dsLtSrc = null;
   const d = id ? DB.Disbursements.find(x => x.id === id) : { date: today(), paid_by: set('ds_default_payer') || 'Ella', doc_type: 'OR', fund_id: (DB.Funds || []).filter(f => fdStatus(f) === 'Open').length === 1 ? (DB.Funds || []).find(f => fdStatus(f) === 'Open').id : '', ...(preset || {}) };
   const fundOpts = (DB.Funds || []).filter(f => fdStatus(f) !== 'Liquidated' || f.id === d.fund_id).sort((a, b) => String(b.date).localeCompare(a.date));
   editing = { ds: id || '' };
@@ -2680,7 +2694,7 @@ function dsForm(id, preset){
     <div class="fld wide"><label>Description</label><input id="ds-desc" value="${esc(d.description || '')}" placeholder="e.g. Light bulbs for 3F hallway"></div>
     <div class="fld wide"><label>Charge to</label><select id="ds-ct">${opts(DS_CHARGE, d.charge_to || DS_CHARGE[0])}</select></div>
     <div class="fld wide"><label>Fund from</label><select id="ds-f"><option value="">Reimburse — I paid (out of pocket)</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
-    <div class="fld wide"><label>Upload receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div></div>
+    <div class="fld wide"><label>Upload receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div><button type="button" class="btn sm ghost" id="ds-ltbtn" style="margin-top:8px;${d.receipt_url ? '' : 'display:none'}" onclick="ltOpen(dsLtSrc || '${esc(d.receipt_url || '')}')">Select text from receipt</button></div>
     <details class="fld wide more"${id && (d.doc_no || d.vendor || d.vendor_tin || d.vendor_address) ? ' open' : ''}><summary>More details</summary><div class="more-in">
     <div class="fld wide"><label>Doc type</label><select id="ds-dt">${opts(DS_DOCS, d.doc_type || '', '—')}</select></div>
     <div class="fld wide"><label>OR / AR no.</label><input id="ds-dn" inputmode="numeric" value="${esc(d.doc_no || '')}"></div>
@@ -2695,9 +2709,10 @@ function dsForm(id, preset){
 }
 async function dsReadReceipt(file){
   const st = $('ds-ocr'); if (!file.type.startsWith('image/')) return;
+  dsLtSrc = file; if ($('ds-ltbtn')) $('ds-ltbtn').style.display = '';
   try {
     st.textContent = 'Reading the receipt…'; await loadTesseract();
-    const { data } = await Tesseract.recognize(file, 'eng'); if (!$('ds-ocr')) return;
+    const data = await ltRecognize(file); if (!$('ds-ocr')) return;
     const lines = data.text.split(/\n/).map(l => l.trim()).filter(Boolean), money = l => (l.match(/\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2}/g) || []).map(x => num(x.replace(/,/g, '')));
     let amt = null;
     for (const re of [/grand\s*total|total\s*amount|amount\s*due|total\s*due/i, /\btotal\b/i, /cash|amount/i]) { const l = lines.find(x => re.test(x) && !/sub\s*total/i.test(x) && money(x).length); if (l) { amt = Math.max(...money(l)); break; } }
@@ -2717,8 +2732,7 @@ async function dsReadReceipt(file){
     }
     if (amt != null && !num($('ds-a').value)) $('ds-a').value = amt;
     if (dt) $('ds-d').value = dt;
-    const first = lines.find(l => /[a-z]{3,}/i.test(l)); if (first && !$('ds-v').value) $('ds-v').value = first.slice(0, 60);
-    st.innerHTML = amt != null ? `<b style="color:var(--green-d)">Filled from the receipt.</b> Please check the amount${dt ? ', date' : ''} and store name.` : 'Could not read the amount — type it in.';
+    st.innerHTML = amt != null ? `<b style="color:var(--green-d)">Filled from the receipt.</b> Please check the amount${dt ? ' and date' : ''}.` : 'Could not read the amount — type it in.';
   } catch(e){ if ($('ds-ocr')) st.textContent = 'Could not read the receipt — type the details in.'; }
 }
 async function dsSave(){
@@ -2835,6 +2849,44 @@ function pwBill(m){
   $('ovl').classList.add('on');
 }
 function nextMonthOf(m){ const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }
+// ── Live Text: show a receipt with its text laid over it, so it can be highlighted and copied ──
+let dsLtSrc = null; const ltCache = new Map();
+async function ltRecognize(src){
+  const key = typeof src === 'string' ? src : src.name + src.size + src.lastModified;
+  if (!ltCache.has(key)) ltCache.set(key, (async () => { await loadTesseract(); const r = await Tesseract.recognize(src, 'eng'); return r.data; })().catch(e => { ltCache.delete(key); throw e; }));
+  return ltCache.get(key);
+}
+function ltLines(data){
+  if (data.lines && data.lines.length) return data.lines;
+  return (data.blocks || []).flatMap(b => (b.paragraphs || []).flatMap(p => p.lines || []));
+}
+async function ltOpen(src){
+  if (!src) return toast('Attach a receipt first');
+  const url = typeof src === 'string' ? src : URL.createObjectURL(src);
+  let ov = $('lt-ovl'); if (!ov) { ov = document.createElement('div'); ov.id = 'lt-ovl'; document.body.appendChild(ov); }
+  ov.innerHTML = `<div class="lt-box"><div class="lt-hd"><b>Select text</b><span class="muted" id="lt-st">Reading the receipt…</span><button type="button" class="btn sm ghost" id="lt-all" disabled>Copy all</button><button type="button" class="btn sm" onclick="ltClose()">Done</button></div>
+    <div class="lt-scroll"><div class="lt-pg" id="lt-pg"><img id="lt-img" src="${esc(url)}" crossorigin="anonymous" alt="Receipt"><div class="lt-layer" id="lt-layer"></div></div></div></div>`;
+  ov.classList.add('on');
+  try {
+    const data = await ltRecognize(src), lines = ltLines(data), img = $('lt-img'); if (!img) return;
+    if (!img.complete) await new Promise(r => { img.onload = r; img.onerror = r; });
+    const W = img.naturalWidth, H = img.naturalHeight, layer = $('lt-layer');
+    // one span per word, sized to the word's box, so a highlight lands on the same letters as the photo; spaces and line breaks sit between them for copying
+    const box = (b, t, h) => `<span style="left:${b.x0 / W * 100}%;top:${b.y0 / H * 100}%;width:${(b.x1 - b.x0) / W * 100}%;height:${h / H * 100}%" data-h="${h / H}">${esc(t)}</span>`;
+    layer.innerHTML = lines.map(l => { const ws = (l.words || []).filter(w => String(w.text || '').trim()), lh = l.bbox.y1 - l.bbox.y0;
+      if (!ws.length) { const t = String(l.text || '').trim(); return t ? box(l.bbox, t, lh) + '\n' : ''; }
+      return ws.map(w => box({ x0: w.bbox.x0, x1: w.bbox.x1, y0: l.bbox.y0 }, String(w.text).trim(), lh)).join(' ') + '\n'; }).join('');
+    ltFit(); window.addEventListener('resize', ltFit);
+    $('lt-st').textContent = lines.length ? 'Press and drag (or long-press on a phone) to highlight, then copy' : 'No text found on this image';
+    const all = $('lt-all'); all.disabled = !lines.length; all.onclick = async () => { try { await navigator.clipboard.writeText(lines.map(l => String(l.text).trim()).join('\n')); toast('Copied all text'); } catch(e){ toast('Could not copy'); } };
+  } catch(e){ if ($('lt-st')) $('lt-st').textContent = 'Could not read the text on this image'; }
+}
+function ltFit(){
+  const img = $('lt-img'), layer = $('lt-layer'); if (!img || !layer) return; const h = img.clientHeight;
+  layer.querySelectorAll('span').forEach(sp => { sp.style.transform = ''; sp.style.fontSize = (parseFloat(sp.dataset.h) * h * 0.82) + 'px';
+    const want = sp.getBoundingClientRect().width, got = sp.scrollWidth; if (got) { sp.style.transform = `scaleX(${want / got})`; } });
+}
+function ltClose(){ const ov = $('lt-ovl'); if (ov) { ov.classList.remove('on'); ov.innerHTML = ''; } window.removeEventListener('resize', ltFit); }
 function loadTesseract(){
   if (window.Tesseract) return Promise.resolve();
   return new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js'; sc.onload = ok; sc.onerror = () => no(new Error('could not load the reader')); document.head.appendChild(sc); });
