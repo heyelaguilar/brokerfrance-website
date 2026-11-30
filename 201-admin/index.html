@@ -289,6 +289,7 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 /* ── Disbursements: mobile list view + full-screen forms on phones ── */
 .ds-fab{display:none}
 .modal.narrow{max-width:480px}
+.sortlnk{font-size:12px;font-weight:700;color:var(--green-d);text-decoration:none;background:var(--green-l);padding:3px 10px;border-radius:20px}
 .dr{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink4)}
 .cov{font-size:13px;color:var(--ink3);margin:-8px 0 14px}
 .cov a{color:var(--green-d);font-weight:700;margin-left:6px}
@@ -473,7 +474,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
       <h3 style="margin:0 0 8px">Funds received</h3>
       <div class="kpis" id="fd-kpis"></div>
       <div class="card tbl" id="fd-wrap" style="margin-bottom:22px"></div>
-      <h3 style="margin:0 0 8px">Expenses</h3>
+      <h3 style="margin:0 0 8px;display:flex;align-items:center;gap:10px">Expenses <a href="#" id="ds-sort" class="sortlnk" onclick="dsSort();return false">Newest first ▼</a></h3>
       <div class="kpis" id="ds-kpis"></div>
       <div class="card tbl" id="ds-wrap"></div>
       <div class="ds-fab"><button class="btn ghost" onclick="fdForm()">+ Fund</button><button class="btn" onclick="dsForm()">+ Expense</button></div>
@@ -2514,7 +2515,9 @@ async function whDel(id){
 const DS_CATS = ['Supplies','Repairs & maintenance','Transportation','Meals','Utilities','Government fees','Courier / postage','Others'];
 const DS_DOCS = ['OR','AR','Invoice','No receipt'];
 const DS_CHARGE = ['201 Brookland','BVI Admin','Realty','Personal'];
-let dsSel = new Set(), dsOpen = new Set();
+let dsSel = new Set(), dsOpen = new Set(), dsAsc = false;
+function dsSort(){ dsAsc = !dsAsc; rDisb(); }
+const dsSortLbl = () => dsAsc ? 'Oldest first ▲' : 'Newest first ▼';
 function dsExpand(id){ dsOpen.has(id) ? dsOpen.delete(id) : dsOpen.add(id); rDisb(); }
 const dsBir = d => [['Doc type', d.doc_type], ['OR / AR no.', d.doc_no], ['Supplier', d.vendor], ['TIN', d.vendor_tin], ['Address', d.vendor_address]]
   .map(([l, v]) => `<div><div class="l">${l}</div><div class="v">${v ? esc(v) : '<span class="muted">—</span>'}</div></div>`).join('');
@@ -2574,7 +2577,8 @@ function rDisb(){
   rFunds(m);
   const all = DB.Disbursements.filter(d => dsIn(d.date));
   const kind = d => d.fund_id ? 'From fund' : d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse';
-  const rows = all.filter(d => !show || kind(d) === show).sort((a, b) => String(b.date).localeCompare(a.date));
+  const rows = all.filter(d => !show || kind(d) === show).sort((a, b) => (dsAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
+  $('ds-sort').textContent = dsSortLbl();
   const sum = a => a.reduce((x, d) => x + num(d.amount), 0), open = all.filter(dsOwed), done = all.filter(d => !d.fund_id && d.status === 'Reimbursed'), ff = all.filter(d => d.fund_id);
   const noRc = all.filter(d => !d.receipt_url).length;
   if (isMob()) { $('btn-ds-bulk').style.display = 'none'; return rDisbMob(rows, all, sum, ff, open, m); }
@@ -2586,7 +2590,7 @@ function rDisb(){
   $('btn-ds-bulk').style.display = dsSel.size ? '' : 'none';
   $('btn-ds-bulk').textContent = `Mark ${dsSel.size} reimbursed · ${peso(sum(rows.filter(d => dsSel.has(d.id))))}`;
   if (!rows.length) { $('ds-wrap').innerHTML = `<div class="empty">No expenses${m ? ' for ' + m : ''}.<br><br><button class="btn" onclick="dsForm()">+ Add expense</button></div>`; return; }
-  $('ds-wrap').innerHTML = `<table class="condensed el-view"><tr><th style="width:26px"></th><th>Date</th><th>Description</th><th>Charge to</th><th>Source</th><th class="num">Amount</th><th>Receipt</th><th>Status</th></tr>
+  $('ds-wrap').innerHTML = `<table class="condensed el-view"><tr><th style="width:26px"></th><th style="cursor:pointer;white-space:nowrap" onclick="dsSort()" title="Sort by date">Date ${dsAsc ? '▲' : '▼'}</th><th>Description</th><th>Charge to</th><th>Source</th><th class="num">Amount</th><th>Receipt</th><th>Status</th></tr>
     ${rows.map(d => { const f = d.fund_id && fdById(d.fund_id);
       return `<tr style="cursor:pointer" onclick="dsExpand('${d.id}')"><td onclick="event.stopPropagation()">${dsOwed(d) ? `<input type="checkbox" ${dsSel.has(d.id) ? 'checked' : ''} onchange="dsToggle('${d.id}', this.checked)">` : ''}</td>
       <td style="white-space:nowrap">${fmtDate(d.date)}</td><td><span class="caret">${dsOpen.has(d.id) ? '▾' : '▸'}</span> <b>${esc(d.description)}</b></td><td>${esc(d.charge_to || '')}</td>
