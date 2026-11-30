@@ -2650,8 +2650,19 @@ async function dsReadReceipt(file){
     let amt = null;
     for (const re of [/grand\s*total|total\s*amount|amount\s*due|total\s*due/i, /\btotal\b/i, /cash|amount/i]) { const l = lines.find(x => re.test(x) && !/sub\s*total/i.test(x) && money(x).length); if (l) { amt = Math.max(...money(l)); break; } }
     if (amt == null) { const all = lines.flatMap(money).filter(v => v > 0); if (all.length) amt = Math.max(...all); }
-    const dm = data.text.match(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
-    let dt = ''; if (dm) { let [, a, b, y] = dm; y = y.length === 2 ? '20' + y : y; const mo = +a > 12 ? b : a, da = +a > 12 ? a : b; if (+mo >= 1 && +mo <= 12 && +da >= 1 && +da <= 31) dt = `${y}-${String(mo).padStart(2,'0')}-${String(da).padStart(2,'0')}`; }
+    // Receipts also print BIR permit / ATP / accreditation dates: skip those lines, and only take a date from the last 12 months
+    let dt = '';
+    const lo = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10), hi = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+    for (const l of lines) {
+      if (/permit|atp|accredit|issued|valid|bir|ptu|expir|serial/i.test(l)) continue;
+      for (const dm of l.matchAll(/(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/g)) {
+        let [, a, b, y] = dm; y = y.length === 2 ? '20' + y : y; const mo = +a > 12 ? b : a, da = +a > 12 ? a : b;
+        if (!(+mo >= 1 && +mo <= 12 && +da >= 1 && +da <= 31)) continue;
+        const c = `${y}-${String(mo).padStart(2,'0')}-${String(da).padStart(2,'0')}`;
+        if (c >= lo && c <= hi) { dt = c; break; }
+      }
+      if (dt) break;
+    }
     if (amt != null && !num($('ds-a').value)) $('ds-a').value = amt;
     if (dt) $('ds-d').value = dt;
     const first = lines.find(l => /[a-z]{3,}/i.test(l)); if (first && !$('ds-v').value) $('ds-v').value = first.slice(0, 60);
