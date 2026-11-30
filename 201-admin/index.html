@@ -2631,7 +2631,7 @@ function dsForm(id, preset){
     <div class="fld wide"><label>Amount (₱)</label><input id="ds-a" type="number" step="any" inputmode="decimal" value="${esc(d.amount || '')}"></div>
     <div class="fld wide"><label>Description</label><input id="ds-desc" value="${esc(d.description || '')}" placeholder="e.g. Light bulbs for 3F hallway"></div>
     <div class="fld wide"><label>Charge to</label><select id="ds-ct">${opts(DS_CHARGE, d.charge_to || DS_CHARGE[0])}</select></div>
-    <div class="fld wide"><label>Fund from</label><select id="ds-f"><option value="">Out of pocket — to reimburse</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
+    <div class="fld wide"><label>Fund from</label><select id="ds-f"><option value="">Reimburse — I paid (out of pocket)</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
     <div class="fld wide"><label>Upload receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div></div>
     <details class="fld wide more"${id && (d.doc_no || d.vendor || d.vendor_tin || d.vendor_address) ? ' open' : ''}><summary>More details</summary><div class="more-in">
     <div class="fld wide"><label>Doc type</label><select id="ds-dt">${opts(DS_DOCS, d.doc_type || '', '—')}</select></div>
