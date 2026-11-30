@@ -288,6 +288,7 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 
 /* ── Disbursements: mobile list view + full-screen forms on phones ── */
 .ds-fab{display:none}
+.modal.narrow{max-width:480px}
 .mlist{display:flex;flex-direction:column}
 .mrow{padding:12px 14px;border-bottom:1px solid #EEF1F4;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .mrow:last-child{border-bottom:none}
@@ -2565,29 +2566,26 @@ function fdForm(id){
   const f = id ? fdById(id) : { date: today(), source: set('fd_default_source') || 'France' };
   editing = { fd: id || '' };
   const items = id ? DB.Disbursements.filter(d => d.fund_id === id).sort((a, b) => String(a.date).localeCompare(b.date)) : [];
-  $('modal').classList.remove('wide'); $('m-body').className = 'body';
+  $('modal').classList.remove('wide'); $('modal').classList.add('narrow'); $('m-body').className = 'body one';
   $('m-title').textContent = id ? `Fund · ${pill(fdStatus(f)).replace(/<[^>]+>/g, '')}` : 'Add fund received';
-  $('m-body').innerHTML = `<div class="fld half"><label>Date received</label><input id="fd-d" type="date" value="${esc(f.date || '')}"></div>
-    <div class="fld half"><label>Amount received (₱)</label><input id="fd-a" type="number" step="any" inputmode="decimal" value="${esc(f.amount || '')}"></div>
-    <div class="fld wide"><label>Purpose</label><input id="fd-p" value="${esc(f.purpose || '')}" placeholder="e.g. Petty cash — December, 3F hallway repair"></div>
-    <div class="fld half"><label>Released by</label><input id="fd-s" list="fd-srcs" value="${esc(f.source || '')}"><datalist id="fd-srcs">${[...new Set((DB.Funds || []).map(x => x.source).filter(Boolean).concat(['France']))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
-    <div class="fld half"><label>Mode of disbursement</label><select id="fd-m">${opts(['Cash','Bank transfer','Check'], f.mode || 'Cash')}</select></div>
-    <div class="fld wide rc"><label>Proof (optional — transfer receipt or signed voucher)</label>${proofZone(f.proof_url)}</div>
-    <div class="fld wide"><label>Notes</label><input id="fd-n" value="${esc(f.notes || '')}"></div>
+  $('m-body').innerHTML = `<div class="fld wide"><label>Date</label><input id="fd-d" type="date" value="${esc(f.date || '')}"></div>
+    <div class="fld wide"><label>Amount (₱)</label><input id="fd-a" type="number" step="any" inputmode="decimal" value="${esc(f.amount || '')}"></div>
+    <div class="fld wide"><label>Purpose</label><input id="fd-p" value="${esc(f.purpose || '')}" placeholder="e.g. Petty cash — December"></div>
+    <div class="fld wide"><label>Released by</label><input id="fd-s" list="fd-srcs" value="${esc(f.source || '')}"><datalist id="fd-srcs">${[...new Set((DB.Funds || []).map(x => x.source).filter(Boolean).concat(['France']))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+    <div class="fld wide"><label>Mode of disbursement</label><select id="fd-m">${opts(['Cash','Bank transfer','Check'], f.mode || 'Cash')}</select></div>
     ${id ? `<div class="fld wide"><label>Liquidation · ${items.length} expense${items.length === 1 ? '' : 's'}</label><div class="muted" style="font-size:13px;line-height:1.7">${items.length ? items.map(d => `${fmtDate(d.date)} · ${esc(d.description)} · <b>${peso(num(d.amount))}</b>${d.doc_type ? ` · ${esc(d.doc_type)}${d.doc_no ? ' #' + esc(d.doc_no) : ''}` : ''}`).join('<br>') : 'No expenses charged yet.'}<br><b>Received ${peso(num(f.amount))} · Spent ${peso(fdSpent(id))} · Balance ${peso(fdBal(f))}</b></div></div>` : ''}`;
-  wireProofZone(); window.onProofSet = null;
+  window.onProofSet = null;
   $('m-foot').innerHTML = `<div class="left">${id ? `<button class="btn danger" onclick="fdDel('${id}')">Delete</button>` : ''}</div>${id ? `<button class="btn ghost" onclick="closeForm();dsForm('',{fund_id:'${id}'})">+ Expense</button>` : ''}<button class="btn ghost" onclick="closeForm()">Cancel</button><button class="btn" id="m-save" onclick="fdSave()">Save</button>`;
   $('ovl').classList.add('on');
 }
 async function fdSave(){
   const id = editing.fd, f = id ? fdById(id) : {}, btn = $('m-save');
-  const row = { ...f, date: $('fd-d').value, amount: num($('fd-a').value), purpose: $('fd-p').value.trim(), source: $('fd-s').value.trim(), mode: $('fd-m').value, notes: $('fd-n').value.trim() };
+  const row = { ...f, date: $('fd-d').value, amount: num($('fd-a').value), purpose: $('fd-p').value.trim(), source: $('fd-s').value.trim(), mode: $('fd-m').value };
   if (!row.date) return toast('Set the date received');
   if (!row.amount) return toast('Enter the amount received');
   if (!row.purpose) return toast('Enter what the fund is for');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
-    if (proofPicked) { btn.textContent = 'Uploading proof…'; row.proof_url = await uploadProof(proofPicked); }
     await save('Funds', row);
     closeForm(); render(); toast('Fund saved');
   } catch(e){ btn.disabled = false; btn.textContent = 'Save'; toast('Save failed: ' + e.message); }
@@ -3685,7 +3683,7 @@ async function uploadProof(file){
   if (!res.ok || !d.secure_url) throw new Error('Proof upload failed' + (d.error ? ': ' + d.error.message : ''));
   return d.secure_url;
 }
-function closeForm(){ $('ovl').classList.remove('on'); editing = null; window.onProofSet = null; }
+function closeForm(){ $('ovl').classList.remove('on'); $('modal').classList.remove('narrow'); editing = null; window.onProofSet = null; }
 async function submitForm(){
   const {t, id} = editing, btn = $('m-save');
   const row = id ? {...byId(t,id)} : {};
