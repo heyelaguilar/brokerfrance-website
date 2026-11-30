@@ -2461,9 +2461,9 @@ function rFunds(m){
   $('fd-kpis').innerHTML = k('Total received', peso(rec), `${all.length} fund${all.length === 1 ? '' : 's'}`) + k('Liquidated', peso(spent), 'charged to funds')
     + k('Cash on hand', peso(rec - spent), `${open.length} open fund${open.length === 1 ? '' : 's'}${over.length ? ` · ${over.length} over` : ''}`, rec - spent < 0 ? 'bad' : 'good');
   if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.<br><br><button class="btn" onclick="fdForm()">+ Add fund</button></div>`; return; }
-  $('fd-wrap').innerHTML = `<table class="condensed el-view"><tr><th>Date received</th><th>Purpose</th><th>Released by</th><th class="num">Received</th><th class="num">Spent</th><th class="num">Balance</th><th>Status</th></tr>
+  $('fd-wrap').innerHTML = `<table class="condensed el-view"><tr><th>Date received</th><th>Purpose</th><th>Released by</th><th>Mode</th><th class="num">Received</th><th class="num">Spent</th><th class="num">Balance</th><th>Status</th></tr>
     ${funds.map(f => { const sp = fdSpent(f.id), bal = num(f.amount) - sp, n = DB.Disbursements.filter(d => d.fund_id === f.id).length;
-      return `<tr style="cursor:pointer" onclick="fdForm('${f.id}')"><td style="white-space:nowrap">${fmtDate(f.date)}</td><td><b>${esc(f.purpose || '—')}</b>${f.reference ? `<div class="muted">Ref ${esc(f.reference)}</div>` : ''}</td><td>${esc(f.source || '')}</td>
+      return `<tr style="cursor:pointer" onclick="fdForm('${f.id}')"><td style="white-space:nowrap">${fmtDate(f.date)}</td><td><b>${esc(f.purpose || '—')}</b></td><td>${esc(f.source || '')}</td><td>${esc(f.mode || '')}</td>
       <td class="num">${peso(num(f.amount)).slice(1)}</td><td class="num">${peso(sp).slice(1)}<div class="muted">${n} item${n === 1 ? '' : 's'}</div></td><td class="num"><b style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal).slice(1)}</b></td><td>${pill(fdStatus(f))}</td></tr>`; }).join('')}</table>`;
 }
 function rDisb(){
@@ -2502,7 +2502,7 @@ function fdForm(id){
     <div class="fld"><label>Amount received (₱)</label><input id="fd-a" type="number" step="any" value="${esc(f.amount || '')}"></div>
     <div class="fld wide"><label>Purpose</label><input id="fd-p" value="${esc(f.purpose || '')}" placeholder="e.g. Petty cash — December, 3F hallway repair"></div>
     <div class="fld"><label>Released by</label><input id="fd-s" list="fd-srcs" value="${esc(f.source || '')}"><datalist id="fd-srcs">${[...new Set((DB.Funds || []).map(x => x.source).filter(Boolean).concat(['France']))].map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
-    <div class="fld"><label>Reference</label><input id="fd-r" value="${esc(f.reference || '')}" placeholder="transfer ref / voucher no."></div>
+    <div class="fld"><label>Mode of disbursement</label><select id="fd-m">${opts(['Cash','Bank transfer','Check'], f.mode || 'Cash')}</select></div>
     <div class="fld wide"><label>Proof (optional — transfer receipt or signed voucher)</label>${proofZone(f.proof_url)}</div>
     <div class="fld wide"><label>Notes</label><input id="fd-n" value="${esc(f.notes || '')}"></div>
     ${id ? `<div class="fld wide"><label>Liquidation · ${items.length} expense${items.length === 1 ? '' : 's'}</label><div class="muted" style="font-size:13px;line-height:1.7">${items.length ? items.map(d => `${fmtDate(d.date)} · ${esc(d.description)} · <b>${peso(num(d.amount))}</b>${d.doc_type ? ` · ${esc(d.doc_type)}${d.doc_no ? ' #' + esc(d.doc_no) : ''}` : ''}`).join('<br>') : 'No expenses charged yet.'}<br><b>Received ${peso(num(f.amount))} · Spent ${peso(fdSpent(id))} · Balance ${peso(fdBal(f))}</b></div></div>` : ''}`;
@@ -2512,7 +2512,7 @@ function fdForm(id){
 }
 async function fdSave(){
   const id = editing.fd, f = id ? fdById(id) : {}, btn = $('m-save');
-  const row = { ...f, date: $('fd-d').value, amount: num($('fd-a').value), purpose: $('fd-p').value.trim(), source: $('fd-s').value.trim(), reference: $('fd-r').value.trim(), notes: $('fd-n').value.trim() };
+  const row = { ...f, date: $('fd-d').value, amount: num($('fd-a').value), purpose: $('fd-p').value.trim(), source: $('fd-s').value.trim(), mode: $('fd-m').value, notes: $('fd-n').value.trim() };
   if (!row.date) return toast('Set the date received');
   if (!row.amount) return toast('Enter the amount received');
   if (!row.purpose) return toast('Enter what the fund is for');
