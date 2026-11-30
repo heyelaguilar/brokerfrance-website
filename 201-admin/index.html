@@ -2531,8 +2531,8 @@ const fdStatus = f => { const b = Math.round(fdBal(f) * 100) / 100; return b ===
 const fdName = f => f ? `${fmtDate(f.date)} · ${f.purpose || f.source || 'Fund'}` : '';
 const fdById = id => (DB.Funds || []).find(f => f.id === id);
 const isMob = () => matchMedia('(max-width:640px)').matches;
-function rFundsMob(funds, rec, spent, open){
-  $('fd-kpis').innerHTML = `<div class="card msum"><div class="l">Cash on hand</div><div class="v" style="color:${rec - spent < 0 ? 'var(--red)' : 'var(--green-d)'}">${peso(rec - spent)}</div><div class="s">Received ${peso(rec)} · Liquidated ${peso(spent)} · ${open.length} open</div></div>`;
+function rFundsMob(funds, rec, spent, open, cash, asOf){
+  $('fd-kpis').innerHTML = `<div class="card msum"><div class="l">Cash on hand · ${asOf}</div><div class="v" style="color:${cash < 0 ? 'var(--red)' : 'var(--green-d)'}">${peso(cash)}</div><div class="s">Received ${peso(rec)} · Liquidated ${peso(spent)}${open.length ? ` · ${open.length} open` : ''}</div></div>`;
   if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.</div>`; return; }
   $('fd-wrap').innerHTML = `<div class="mlist">${funds.map(f => { const sp = fdSpent(f.id), amt = num(f.amount), bal = amt - sp, pct = amt ? Math.min(100, sp / amt * 100) : 0;
     return `<div class="mrow" onclick="fdForm('${f.id}')"><div class="mt"><b>${esc(f.purpose || '—')}</b><b class="amt" style="${bal < 0 ? 'color:var(--red)' : ''}">${peso(bal)}</b></div>
@@ -2553,12 +2553,17 @@ function rDisbMob(rows, all, sum, ff, open, m){
 function rFunds(m){
   const funds = (DB.Funds || []).filter(f => dsIn(f.date)).sort((a, b) => (fdAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
   $('fd-sort').textContent = fdAsc ? 'Oldest first ▲' : 'Newest first ▼';
-  const all = DB.Funds || [], rec = all.reduce((x, f) => x + num(f.amount), 0), spent = all.reduce((x, f) => x + fdSpent(f.id), 0), open = all.filter(f => fdStatus(f) === 'Open');
-  const over = all.filter(f => fdStatus(f) === 'Over');
-  if (isMob()) return rFundsMob(funds, rec, spent, open);
+  // cards follow the coverage dates: received and liquidated inside the range; cash on hand as of the range's end
+  const end = $('f-ds-to').value || today();
+  const fx = DB.Disbursements.filter(d => d.fund_id);
+  const rec = funds.reduce((x, f) => x + num(f.amount), 0), spentIn = fx.filter(d => dsIn(d.date)), spent = spentIn.reduce((x, d) => x + num(d.amount), 0);
+  const cash = (DB.Funds || []).filter(f => String(f.date) <= end).reduce((x, f) => x + num(f.amount), 0) - fx.filter(d => String(d.date) <= end).reduce((x, d) => x + num(d.amount), 0);
+  const open = funds.filter(f => fdStatus(f) === 'Open'), over = funds.filter(f => fdStatus(f) === 'Over'), all = funds;
+  const asOf = `as of ${fmtDate(end)}`;
+  if (isMob()) return rFundsMob(funds, rec, spent, open, cash, asOf);
   const k = (l, v, sub, c) => `<div class="card kpi ${c || ''}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub || ''}</div></div>`;
-  $('fd-kpis').innerHTML = k('Total received', peso(rec), `${all.length} fund${all.length === 1 ? '' : 's'}`) + k('Liquidated', peso(spent), 'charged to funds')
-    + k('Cash on hand', peso(rec - spent), `${open.length} open fund${open.length === 1 ? '' : 's'}${over.length ? ` · ${over.length} over` : ''}`, rec - spent < 0 ? 'bad' : 'good');
+  $('fd-kpis').innerHTML = k('Total received', peso(rec), `${all.length} fund${all.length === 1 ? '' : 's'}`) + k('Liquidated', peso(spent), `${spentIn.length} expense${spentIn.length === 1 ? '' : 's'} charged to funds`)
+    + k('Cash on hand', peso(cash), `${asOf}${open.length ? ` · ${open.length} open` : ''}${over.length ? ` · ${over.length} over` : ''}`, cash < 0 ? 'bad' : 'good');
   if (!funds.length) { $('fd-wrap').innerHTML = `<div class="empty">No funds received yet.<br><br><button class="btn" onclick="fdForm()">+ Add fund</button></div>`; return; }
   $('fd-wrap').innerHTML = `<table class="condensed el-view"><tr><th style="cursor:pointer;white-space:nowrap" onclick="fdSort()" title="Sort by date">Date received ${fdAsc ? '▲' : '▼'}</th><th>Purpose</th><th>Released by</th><th>Mode</th><th class="num">Received</th><th class="num">Spent</th><th class="num">Balance</th><th>Status</th></tr>
     ${funds.map(f => { const sp = fdSpent(f.id), bal = num(f.amount) - sp, n = DB.Disbursements.filter(d => d.fund_id === f.id).length;
