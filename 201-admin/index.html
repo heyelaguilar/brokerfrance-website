@@ -491,7 +491,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
 
     <section class="pane" id="p-disb">
       <div class="hdr"><div><h1>Disbursements</h1></div>
-        <div class="tools"><label class="dr">From <input type="date" id="f-ds-from"></label><label class="dr">To <input type="date" id="f-ds-to"></label><select id="f-ds-show"><option value="">All expenses</option><option value="From fund">From fund</option><option value="Own pocket">Own pocket (for reimbursement)</option><option value="To reimburse">Own pocket — not yet reimbursed</option><option value="Reimbursed">Own pocket — reimbursed</option></select>
+        <div class="tools"><label class="dr">From <input type="date" id="f-ds-from"></label><label class="dr">To <input type="date" id="f-ds-to"></label><select id="f-ds-show"><option value="">All expenses</option><option value="From fund">From fund</option><option value="Company paid">Company paid directly</option><option value="Own pocket">Own pocket (for reimbursement)</option><option value="To reimburse">Own pocket — not yet reimbursed</option><option value="Reimbursed">Own pocket — reimbursed</option></select>
           <button class="btn ghost" id="btn-ds-bulk" onclick="dsReimburse()" style="display:none">Mark selected reimbursed</button><button class="btn ghost" onclick="fdForm()">+ Add fund</button><button class="btn" onclick="dsForm()">+ Add expense</button></div></div>
       <div id="ds-cov" class="cov"></div>
       <div class="kpis" id="ov-kpis"></div>
@@ -661,7 +661,7 @@ const soaTenants = () => activeTenants().filter(t => { const m = t.cusa_mode || 
 const activeTenants = () => DB.Tenants.filter(t => (t.status || 'Active') !== 'Moved Out').sort(byUnit);
 function toast(m){ const t=$('toast'); t.textContent=m; t.classList.add('on'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('on'),3000); }
 function opts(list, sel, blank){ return (blank!=null?`<option value="">${esc(blank)}</option>`:'') + list.map(o=>`<option ${o===sel?'selected':''}>${esc(o)}</option>`).join(''); }
-const PILL = {'Active':'p-green','Paid':'p-green','Cleared':'p-green','Sent':'p-green','On hand':'p-blue','Deposited':'p-amber','Draft':'p-amber','Unsent':'p-amber','Notice to Vacate':'p-amber','Partial':'p-amber','Bounced':'p-red','Overdue':'p-red','Unpaid':'p-red','Failed':'p-red','Open':'p-blue','Liquidated':'p-green','Over':'p-red','From fund':'p-blue','To reimburse':'p-amber'};
+const PILL = {'Active':'p-green','Paid':'p-green','Cleared':'p-green','Sent':'p-green','On hand':'p-blue','Deposited':'p-amber','Draft':'p-amber','Unsent':'p-amber','Notice to Vacate':'p-amber','Partial':'p-amber','Bounced':'p-red','Overdue':'p-red','Unpaid':'p-red','Failed':'p-red','Open':'p-blue','Liquidated':'p-green','Over':'p-red','From fund':'p-blue','Company paid':'p-green','To reimburse':'p-amber'};
 const pill = s => s ? `<span class="pill ${PILL[String(s).split(':')[0]] || ''}">${esc(s)}</span>` : '';
 const vatOn = () => String(set('vat_on')).toLowerCase() === 'on';
 const set = k => S[k] ?? (SETTINGS_FIELDS.find(f => f[0] === k) || [])[3] ?? '';
@@ -2549,7 +2549,9 @@ function dsExpand(id){ dsOpen.has(id) ? dsOpen.delete(id) : dsOpen.add(id); rDis
 const dsBir = d => [['Doc type', d.doc_type], ['OR / AR no.', d.doc_no], ['Supplier', d.vendor], ['TIN', d.vendor_tin], ['Address', d.vendor_address]]
   .map(([l, v]) => `<div><div class="l">${l}</div><div class="v">${v ? esc(v) : '<span class="muted">—</span>'}</div></div>`).join('');
 // out-of-pocket expense not yet reimbursed
-const dsOwed = d => !d.fund_id && d.status !== 'Reimbursed';
+const DS_DIRECT = 'Company paid';
+const dsDirect = d => !d.fund_id && d.status === DS_DIRECT;
+const dsOwed = d => !d.fund_id && d.status !== 'Reimbursed' && d.status !== DS_DIRECT;
 const fdSpent = id => DB.Disbursements.filter(d => d.fund_id === id).reduce((x, d) => x + num(d.amount), 0);
 const fdBal = f => num(f.amount) - fdSpent(f.id);
 const fdStatus = f => { const b = Math.round(fdBal(f) * 100) / 100; return b === 0 ? 'Liquidated' : b < 0 ? 'Over' : 'Open'; };
@@ -2569,11 +2571,11 @@ function rDisbMob(rows, all, sum, ff, open, m){
   if (0) $('ds-kpis').innerHTML = `<div class="card msum"><div class="row3"><div><div class="l">Total</div><div class="v">${peso(sum(all))}</div></div><div><div class="l">From funds</div><div class="v">${peso(sum(ff))}</div></div><div><div class="l">To reimburse</div><div class="v" style="${sum(open) ? 'color:var(--red)' : ''}">${peso(sum(open))}</div></div></div></div>`;
   if (!rows.length) { $('ds-wrap').innerHTML = `<div class="empty">No expenses${m ? ' for ' + m : ''}.</div>`; return; }
   $('ds-wrap').innerHTML = `<div class="mlist">${rows.map(d => { const f = d.fund_id && fdById(d.fund_id);
-    const src = d.fund_id ? (f ? (f.purpose || 'Fund') : 'Fund (deleted)') : `${d.paid_by || 'Out of pocket'} · out of pocket`;
+    const src = d.fund_id ? (f ? (f.purpose || 'Fund') : 'Fund (deleted)') : dsDirect(d) ? 'paid directly by company' : `${d.paid_by || 'Out of pocket'} · out of pocket`;
     return `<div class="mrow" onclick="dsExpand('${d.id}')"><div class="mt"><b>${esc(d.description)}</b><b class="amt">${peso(num(d.amount))}</b></div>
       <div class="ms">${fmtDate(d.date)}${d.charge_to ? ' · ' + esc(d.charge_to) : ''} · ${esc(src)}</div>
       <div class="mb">${d.receipt_url ? `<span onclick="event.stopPropagation()">${proofThumb(d.receipt_url)}</span>` : `<span class="tag">no photo</span>`}
-      ${d.fund_id ? `<span style="margin-left:auto">${pill('From fund')}</span>` : d.status === 'Reimbursed' ? `<span style="margin-left:auto">${pill('Paid')}</span>` : `<button class="btn sm" onclick="event.stopPropagation();dsReimburse(['${d.id}'])">Reimburse</button>`}</div>${dsOpen.has(d.id) ? `<div class="bir" onclick="event.stopPropagation()">${dsBir(d)}<div class="act">${d.receipt_url ? `<button class="btn sm ghost" onclick="ltOpen('${esc(d.receipt_url)}')">Select text</button> ` : ''}<button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div>` : ''}</div>`; }).join('')}</div>`;
+      ${d.fund_id ? `<span style="margin-left:auto">${pill('From fund')}</span>` : dsDirect(d) ? `<span style="margin-left:auto">${pill(DS_DIRECT)}</span>` : d.status === 'Reimbursed' ? `<span style="margin-left:auto">${pill('Paid')}</span>` : `<button class="btn sm" onclick="event.stopPropagation();dsReimburse(['${d.id}'])">Reimburse</button>`}</div>${dsOpen.has(d.id) ? `<div class="bir" onclick="event.stopPropagation()">${dsBir(d)}<div class="act">${d.receipt_url ? `<button class="btn sm ghost" onclick="ltOpen('${esc(d.receipt_url)}')">Select text</button> ` : ''}<button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div>` : ''}</div>`; }).join('')}</div>`;
 }
 function rFunds(m){
   const funds = (DB.Funds || []).filter(f => dsIn(f.date)).sort((a, b) => (fdAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
@@ -2611,8 +2613,8 @@ function rDisb(){
   const m = dsCoverage(from, to);
   rFunds(m);
   const all = DB.Disbursements.filter(d => dsIn(d.date));
-  const kind = d => d.fund_id ? 'From fund' : d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse';
-  const rows = all.filter(d => !show || kind(d) === show || (show === 'Own pocket' && !d.fund_id)).sort((a, b) => (dsAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
+  const kind = d => d.fund_id ? 'From fund' : dsDirect(d) ? DS_DIRECT : d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse';
+  const rows = all.filter(d => !show || kind(d) === show || (show === 'Own pocket' && !d.fund_id && !dsDirect(d))).sort((a, b) => (dsAsc ? 1 : -1) * (String(a.date).localeCompare(b.date) || String(a.updated || '').localeCompare(b.updated || '')));
   $('ds-sort').textContent = dsSortLbl();
   // cards follow both filters (dates + source), same as the table
   const sum = a => a.reduce((x, d) => x + num(d.amount), 0), open = rows.filter(dsOwed), done = rows.filter(d => !d.fund_id && d.status === 'Reimbursed'), ff = rows.filter(d => d.fund_id);
@@ -2640,9 +2642,9 @@ function rDisb(){
     ${rows.map(d => { const f = d.fund_id && fdById(d.fund_id);
       return `<tr style="cursor:pointer" onclick="dsExpand('${d.id}')"><td onclick="event.stopPropagation()">${dsOwed(d) ? `<input type="checkbox" ${dsSel.has(d.id) ? 'checked' : ''} onchange="dsToggle('${d.id}', this.checked)">` : ''}</td>
       <td style="white-space:nowrap">${fmtDate(d.date)}</td><td><span class="caret">${dsOpen.has(d.id) ? '▾' : '▸'}</span> <b>${esc(d.description)}</b></td><td>${esc(d.charge_to || '')}</td>
-      <td>${d.fund_id ? `${esc(f ? fdName(f) : 'Fund (deleted)')}` : `${esc(d.paid_by || '')}<div class="muted">out of pocket</div>`}</td>
+      <td>${d.fund_id ? `${esc(f ? fdName(f) : 'Fund (deleted)')}` : dsDirect(d) ? `Company<div class="muted">paid directly</div>` : `${esc(d.paid_by || '')}<div class="muted">out of pocket</div>`}</td>
       <td class="num"><b>${peso(num(d.amount)).slice(1)}</b></td><td onclick="event.stopPropagation()">${proofThumb(d.receipt_url, `dsForm('${d.id}')`)}</td>
-      <td onclick="event.stopPropagation()">${d.fund_id ? pill('From fund') : d.status === 'Reimbursed' ? `<a href="#" class="paid" style="text-decoration:none" onclick="dsReimburse(['${d.id}']);return false">${fmtDate(d.reimbursed_date)}</a> ${d.reimbursed_proof ? proofThumb(d.reimbursed_proof) : ''}` : `<button class="btn sm" onclick="dsReimburse(['${d.id}'])">Reimburse</button>`}</td></tr>${dsOpen.has(d.id) ? `<tr class="ds-det"><td></td><td colspan="7"><div class="bir">${dsBir(d)}<div class="act">${d.receipt_url ? `<button class="btn sm ghost" onclick="ltOpen('${esc(d.receipt_url)}')">Select text</button> ` : ''}<button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div></td></tr>` : ''}`; }).join('')}
+      <td onclick="event.stopPropagation()">${d.fund_id ? pill('From fund') : dsDirect(d) ? pill(DS_DIRECT) : d.status === 'Reimbursed' ? `<a href="#" class="paid" style="text-decoration:none" onclick="dsReimburse(['${d.id}']);return false">${fmtDate(d.reimbursed_date)}</a> ${d.reimbursed_proof ? proofThumb(d.reimbursed_proof) : ''}` : `<button class="btn sm" onclick="dsReimburse(['${d.id}'])">Reimburse</button>`}</td></tr>${dsOpen.has(d.id) ? `<tr class="ds-det"><td></td><td colspan="7"><div class="bir">${dsBir(d)}<div class="act">${d.receipt_url ? `<button class="btn sm ghost" onclick="ltOpen('${esc(d.receipt_url)}')">Select text</button> ` : ''}<button class="btn sm ghost" onclick="dsForm('${d.id}')">Edit</button></div></div></td></tr>` : ''}`; }).join('')}
     <tr style="background:var(--green-l)"><td></td><td colspan="4"><b>Total</b> <span class="muted">${rows.length} items</span></td><td class="num"><b>${peso(sum(rows)).slice(1)}</b></td><td colspan="2"></td></tr></table>`;
 }
 function fdForm(id){
@@ -2693,7 +2695,7 @@ function dsForm(id, preset){
     <div class="fld wide"><label>Amount (₱)</label><input id="ds-a" type="number" step="any" inputmode="decimal" value="${esc(d.amount || '')}"></div>
     <div class="fld wide"><label>Description</label><input id="ds-desc" value="${esc(d.description || '')}" placeholder="e.g. Light bulbs for 3F hallway"></div>
     <div class="fld wide"><label>Charge to</label><select id="ds-ct">${opts(DS_CHARGE, d.charge_to || DS_CHARGE[0])}</select></div>
-    <div class="fld wide"><label>Fund from</label><select id="ds-f"><option value="">Reimburse — I paid (out of pocket)</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
+    <div class="fld wide"><label>Fund from</label><select id="ds-f"><option value="">Reimburse — I paid (out of pocket)</option><option value="__direct" ${dsDirect(d) ? 'selected' : ''}>Company paid directly (not from a fund)</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
     <div class="fld wide"><label>Upload receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div><button type="button" class="btn sm ghost" id="ds-ltbtn" style="margin-top:8px;${d.receipt_url ? '' : 'display:none'}" onclick="ltOpen(dsLtSrc || '${esc(d.receipt_url || '')}')">Select text from receipt</button></div>
     <details class="fld wide more"${id && (d.doc_no || d.vendor || d.vendor_tin || d.vendor_address) ? ' open' : ''}><summary>More details</summary><div class="more-in">
     <div class="fld wide"><label>Doc type</label><select id="ds-dt">${opts(DS_DOCS, d.doc_type || '', '—')}</select></div>
@@ -2737,10 +2739,10 @@ async function dsReadReceipt(file){
 }
 async function dsSave(){
   const id = editing.ds, d = id ? DB.Disbursements.find(x => x.id === id) : {}, btn = $('m-save');
-  const fund_id = $('ds-f').value;
+  const src = $('ds-f').value, direct = src === '__direct', fund_id = direct ? '' : src;
   const row = { ...d, date: $('ds-d').value, amount: num($('ds-a').value), description: $('ds-desc').value.trim(), vendor: $('ds-v').value.trim(), vendor_tin: $('ds-tin').value.trim(), vendor_address: $('ds-addr').value.trim(), 
-    fund_id, charge_to: $('ds-ct').value, doc_type: $('ds-dt').value, doc_no: $('ds-dn').value.trim(), status: fund_id ? 'From fund' : (d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse') };
-  if (!fund_id && d.status === 'From fund') { row.reimbursed_date = ''; row.reimbursed_ref = ''; row.reimbursed_proof = ''; }
+    fund_id, charge_to: $('ds-ct').value, doc_type: $('ds-dt').value, doc_no: $('ds-dn').value.trim(), status: direct ? DS_DIRECT : fund_id ? 'From fund' : (d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse') };
+  if (direct || (!fund_id && d.status === 'From fund')) { row.reimbursed_date = ''; row.reimbursed_ref = ''; row.reimbursed_proof = ''; }
   if (!row.date) return toast('Set the date');
   if (!row.amount) return toast('Enter the amount');
   if (!row.description) return toast('Enter what it was for');
