@@ -2583,7 +2583,7 @@ function rDisbMob(rows, all, sum, ff, open, m){
 function dsReportData(){
   const from = $('f-ds-from').value, to = $('f-ds-to').value, show = $('f-ds-show').value, end = to || today();
   const kind = d => d.fund_id ? 'From fund' : dsDirect(d) ? DS_DIRECT : d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse';
-  const rows = DB.Disbursements.filter(d => dsIn(d.date)).filter(d => !show || kind(d) === show || (show === 'Own pocket' && !d.fund_id && !dsDirect(d))).sort((a, b) => String(a.date).localeCompare(b.date));
+  const rows = DB.Disbursements.filter(d => dsIn(d.date)).filter(d => !show || kind(d) === show || (show === 'Own pocket' && !d.fund_id && !dsDirect(d))).sort((a, b) => String(a.date).localeCompare(b.date) || String(a.created || a.updated || '').localeCompare(b.created || b.updated || '') || String(a.id || '').localeCompare(b.id || ''));
   const funds = (DB.Funds || []).filter(f => dsIn(f.date)).sort((a, b) => String(a.date).localeCompare(b.date));
   const fx = DB.Disbursements.filter(d => d.fund_id);
   const cash = (DB.Funds || []).filter(f => String(f.date) <= end).reduce((x, f) => x + num(f.amount), 0) - fx.filter(d => String(d.date) <= end).reduce((x, d) => x + num(d.amount), 0);
@@ -2597,32 +2597,29 @@ function dsReportHTML(){
   const ff = R.rows.filter(d => d.fund_id), op = R.rows.filter(d => !d.fund_id && !dsDirect(d)), cp = R.rows.filter(dsDirect), owed = R.rows.filter(dsOwed);
   const rec = sum(R.funds), net = Math.round((sum(owed) - R.cash) * 100) / 100;
   const byCharge = DS_CHARGE.concat(['']).map(c => [c || 'Unassigned', sum(R.rows.filter(d => (d.charge_to || '') === c))]).filter(([, v]) => v);
-  const th = 'style="text-align:left;border-bottom:1.5px solid #222;padding:6px 6px;font-size:10.5px;text-transform:uppercase;letter-spacing:.03em"', td = 'style="border-bottom:1px solid #ddd;padding:5px 6px;vertical-align:top"', tdr = 'style="border-bottom:1px solid #ddd;padding:5px 6px;text-align:right;white-space:nowrap;vertical-align:top"';
-  const thr = th.replace('text-align:left', 'text-align:right');
-  const line = (l, v, b) => `<tr><td style="padding:4px 0">${b ? '<b>' + l + '</b>' : l}</td><td style="padding:4px 0;text-align:right;white-space:nowrap">${b ? '<b>' + v + '</b>' : v}</td></tr>`;
-  return `<div style="font-family:Inter,Arial,sans-serif;color:#111;font-size:11.5px;line-height:1.45">
-  <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:14px">
-    <div><div style="font-size:20px;font-weight:800">Liquidation Report</div><div style="color:#555">201 Brookland · Disbursements</div></div>
-    <div style="text-align:right;color:#333"><b>Coverage:</b> ${fmtDate(R.from)} – ${fmtDate(R.to)}${R.show ? `<br><b>Showing:</b> ${esc($('f-ds-show').selectedOptions[0].text)}` : ''}<br><b>Prepared:</b> ${fmtDate(today())}</div></div>
-  <div style="display:flex;gap:28px;margin-bottom:16px"><table style="flex:1;border-collapse:collapse">
-    ${line('Funds received', P(rec))}${line('Total expenses', P(sum(R.rows)), 1)}
-    ${line('&nbsp;&nbsp;From funds', P(sum(ff)))}${line('&nbsp;&nbsp;Own pocket', P(sum(op)))}${line('&nbsp;&nbsp;Company paid directly', P(sum(cp)))}</table>
-    <table style="flex:1;border-collapse:collapse">${line(`Cash on hand (as of ${fmtDate(R.end)})`, P(R.cash))}${line('To reimburse (own pocket)', P(sum(owed)))}
-    ${net >= 0 ? line('For reimbursement', P(net), 1) : line('Cash to return', P(-net), 1)}
-    <tr><td colspan="2" style="color:#666;font-size:10px;padding-top:2px">${net >= 0 ? 'To reimburse − cash on hand' : 'Cash on hand − to reimburse'}</td></tr></table></div>
-  ${R.funds.length ? `<div style="font-weight:800;margin:6px 0">Funds received</div><table style="width:100%;border-collapse:collapse;margin-bottom:16px"><tr><th ${th}>Date</th><th ${th}>Purpose</th><th ${th}>Mode</th><th ${thr}>Amount</th></tr>
-    ${R.funds.map(f => `<tr><td ${td}>${fmtDate(f.date)}</td><td ${td}>${esc(f.purpose || '')}</td><td ${td}>${esc(f.mode || '')}</td><td ${tdr}>${P(num(f.amount))}</td></tr>`).join('')}
+  const th = 'style="text-align:left;border-bottom:1.2px solid #222;padding:3px 5px;font-size:9px;text-transform:uppercase;letter-spacing:.03em"', td = 'style="border-bottom:1px solid #e2e2e2;padding:2.5px 5px;vertical-align:top;font-size:10px"', tdd = td.replace('top;', 'top;white-space:nowrap;'), tdc = td.replace('top;', 'top;text-align:center;'), tdr = 'style="border-bottom:1px solid #e2e2e2;padding:2.5px 5px;text-align:right;white-space:nowrap;vertical-align:top;font-size:10px"';
+  const thr = th.replace('text-align:left', 'text-align:right'), tdn = tdr.replace('text-align:right', 'text-align:right;color:#555');
+  const box = (l, v, b) => `<td style="border:1px solid #ccc;padding:5px 8px;width:25%${b ? ';background:#f3f3f3' : ''}"><div style="font-size:9px;color:#555;text-transform:uppercase;letter-spacing:.03em">${l}</div><div style="font-size:13px;font-weight:${b ? 800 : 700}">${v}</div></td>`;
+  const src = d => esc(dsSrcName(d)) + (!d.fund_id && !dsDirect(d) ? `<span style="color:#777"> · ${d.status === 'Reimbursed' ? 'reimb. ' + fmtDate(d.reimbursed_date) : 'to reimburse'}</span>` : '');
+  const ref = d => d.doc_no ? `<span style="color:#777"> · ${esc(d.doc_type || 'Ref')} #${esc(d.doc_no)}</span>` : '';
+  return `<div style="font-family:Inter,Arial,sans-serif;color:#111;font-size:10px;line-height:1.35">
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1.5px solid #111;padding-bottom:5px;margin-bottom:8px">
+    <div><span style="font-size:15px;font-weight:800">Liquidation Report</span> <span style="color:#555">· 201 Brookland</span></div>
+    <div style="text-align:right;color:#333">${fmtDate(R.from)} – ${fmtDate(R.to)}${R.show ? ` · ${esc($('f-ds-show').selectedOptions[0].text)}` : ''} · Prepared ${fmtDate(today())}</div></div>
+  <table style="width:100%;border-collapse:collapse;margin-bottom:3px"><tr>${box('Funds received', P(rec))}${box('Total expenses', P(sum(R.rows)))}${box(`Cash on hand · ${fmtDate(R.end)}`, P(R.cash))}${net >= 0 ? box('For reimbursement', P(net), 1) : box('Cash to return', P(-net), 1)}</tr></table>
+  <div style="color:#555;margin-bottom:9px">Expenses: from funds ${P(sum(ff))} · own pocket ${P(sum(op))} · company paid ${P(sum(cp))} · to reimburse ${P(sum(owed))}${byCharge.length ? ` &nbsp;|&nbsp; By charge to: ${byCharge.map(([c, v]) => `${esc(c)} ${P(v)}`).join(' · ')}` : ''}</div>
+  ${R.funds.length ? `<div style="font-weight:800;margin:0 0 2px">Funds received</div><table style="width:100%;border-collapse:collapse;margin-bottom:9px"><tr><th ${th}>Date</th><th ${th}>Purpose</th><th ${th}>Mode</th><th ${thr}>Amount</th></tr>
+    ${R.funds.map(f => `<tr><td ${tdd}>${fmtDate(f.date)}</td><td ${td}>${esc(f.purpose || '')}</td><td ${td}>${esc(f.mode || '')}</td><td ${tdr}>${P(num(f.amount))}</td></tr>`).join('')}
     <tr><td colspan="3" ${td}><b>Total</b></td><td ${tdr}><b>${P(rec)}</b></td></tr></table>` : ''}
-  <div style="font-weight:800;margin:6px 0">Expenses</div><table style="width:100%;border-collapse:collapse;margin-bottom:16px"><tr><th ${th}>Date</th><th ${th}>Description</th><th ${th}>Charge to</th><th ${th}>Source</th><th ${thr}>Amount</th></tr>
-    ${R.rows.map(d => `<tr><td ${tdr.replace('text-align:right;','')}>${fmtDate(d.date)}</td><td ${td}>${esc(d.description || '')}</td><td ${td}>${esc(d.charge_to || '')}</td><td ${td}>${esc(dsSrcName(d))}${!d.fund_id && !dsDirect(d) ? `<div style="color:#666">${d.status === 'Reimbursed' ? 'reimbursed ' + fmtDate(d.reimbursed_date) : 'to reimburse'}</div>` : ''}</td><td ${tdr}>${P(num(d.amount))}</td></tr>`).join('') || `<tr><td colspan="5" ${td}>No expenses in this coverage.</td></tr>`}
-    <tr><td colspan="4" ${td}><b>Total · ${R.rows.length} item${R.rows.length === 1 ? '' : 's'}</b></td><td ${tdr}><b>${P(sum(R.rows))}</b></td></tr></table>
-  ${byCharge.length ? `<div style="font-weight:800;margin:6px 0">By charge to</div><table style="width:50%;border-collapse:collapse;margin-bottom:28px">${byCharge.map(([c, v]) => `<tr><td ${td}>${esc(c)}</td><td ${tdr}>${P(v)}</td></tr>`).join('')}</table>` : ''}
-  <div style="display:flex;gap:40px;margin-top:40px">${['Prepared by', 'Checked by', 'Approved by'].map(l => `<div style="flex:1"><div style="border-top:1px solid #111;padding-top:4px;font-size:10.5px;color:#444">${l}</div></div>`).join('')}</div></div>`;
+  <div style="font-weight:800;margin:0 0 2px">Expenses</div><table style="width:100%;border-collapse:collapse;margin-bottom:6px"><tr><th ${thr.replace('style="', 'style="width:22px;')}>#</th><th ${th}>Date</th><th ${th}>Description</th><th ${th}>Charge to</th><th ${th}>Source</th><th ${thr}>Amount</th><th ${th.replace('text-align:left', 'width:16px;text-align:center')}>✓</th></tr>
+    ${R.rows.map((d, i) => `<tr style="page-break-inside:avoid"><td ${tdn}>${i + 1}</td><td ${tdd}>${fmtDate(d.date)}</td><td ${td}>${esc(d.description || '')}${ref(d)}</td><td ${td}>${esc(d.charge_to || '')}</td><td ${td}>${src(d)}</td><td ${tdr}>${P(num(d.amount))}</td><td ${tdc}><span style="display:inline-block;width:9px;height:9px;border:1px solid #888"></span></td></tr>`).join('') || `<tr><td colspan="7" ${td}>No expenses in this coverage.</td></tr>`}
+    <tr><td colspan="5" ${td}><b>Total · ${R.rows.length} item${R.rows.length === 1 ? '' : 's'}</b></td><td ${tdr}><b>${P(sum(R.rows))}</b></td><td ${td}></td></tr></table>
+  <div style="display:flex;gap:30px;margin-top:26px;page-break-inside:avoid">${['Prepared by', 'Checked by', 'Approved by'].map(l => `<div style="flex:1"><div style="border-top:1px solid #111;padding-top:3px;font-size:9.5px;color:#444">${l}</div></div>`).join('')}</div></div>`;
 }
 function dsPrintReport(){
   const R = dsReportData(), w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print');
   const title = `Liquidation Report - ${R.from} to ${R.to}`;
-  w.document.write(`<html><head><title>${title}</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>@page{size:A4;margin:14mm}body{margin:0;padding:16px}@media print{body{padding:0}}</style></head><body>${dsReportHTML()}<script>onload=()=>print()<\/script></body></html>`); w.document.close();
+  w.document.write(`<!doctype html><html><head><title>${title}</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>@page{size:A4;margin:10mm}body{margin:0;padding:12px}@media print{body{padding:0}}</style></head><body>${dsReportHTML()}<script>onload=()=>print()<\/script></body></html>`); w.document.close();
 }
 function dsExportCSV(){
   const R = dsReportData(), q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
