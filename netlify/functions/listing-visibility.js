@@ -5,7 +5,9 @@ const reply = (statusCode, obj) => ({ statusCode, headers: { 'Content-Type': 'ap
 
 exports.handler = async (event, context) => {
   try {
-    if (event.httpMethod === 'GET') return reply(200, { hidden: await getHidden() });
+    if (event.httpMethod === 'GET') {   // short CDN cache so every visitor doesn't hit the sheet
+      return { statusCode: 200, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=0, must-revalidate', 'Netlify-CDN-Cache-Control': 'public, max-age=10' }, body: JSON.stringify({ hidden: await getHidden() }) };
+    }
     if (event.httpMethod !== 'POST') return reply(405, { error: 'Method Not Allowed' });
     const user = context.clientContext && context.clientContext.user;
     if (!user) return reply(401, { error: 'Not signed in' });

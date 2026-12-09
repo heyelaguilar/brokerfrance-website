@@ -2251,9 +2251,7 @@ async function fetchListingsData() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (!data || !data.length) throw new Error('Empty response');
-    let hidden = [];
-    try { hidden = (await (await fetch('/.netlify/functions/listing-visibility')).json()).hidden || []; } catch { /* show all */ }
-    return data.filter(l => !hidden.includes(String(l.id ?? '').trim()));
+    return data;
   }
 }
 
@@ -2265,9 +2263,14 @@ function writeCachedListings(data) {
   try { localStorage.setItem(LISTINGS_CACHE, JSON.stringify(data)); } catch { /* storage full or blocked */ }
 }
 
+// Listings hidden in /admin: never shown, searched or opened by link — even from a stale cache
+const hiddenListingsP = fetch('/.netlify/functions/listing-visibility').then(r => r.json()).then(d => (d.hidden || []).map(String)).catch(() => []);
+const dropHidden = (data, hidden) => (data || []).filter(l => !hidden.includes(String(l.id ?? '').trim()));
 async function init() {
   // Returning visitors see their last copy instantly; fresh data replaces it when it arrives.
-  const cached = readCachedListings();
+  const pathId = (window.location.pathname.match(/\/listing\/(.+)/) || [])[1] || new URLSearchParams(window.location.search).get('listing');
+  const hidden = pathId ? await hiddenListingsP : [];   // opening a link: check first, so a hidden listing never flashes
+  const cached = readCachedListings() && dropHidden(readCachedListings(), hidden);
   let shown = false;
   if (cached) {
     try { listings = parseListings(cached); renderAll(); shown = listings.length > 0; } catch { shown = false; }
@@ -2276,7 +2279,8 @@ async function init() {
 
   let data;
   try {
-    data = await fetchListingsData();
+    const [raw, hiddenNow] = await Promise.all([fetchListingsData(), hiddenListingsP]);
+    data = dropHidden(raw, hiddenNow);
     const fresh = parseListings(data);
     if (!fresh.length) throw new Error('No valid rows found');
     writeCachedListings(data);
@@ -2292,7 +2296,10 @@ async function init() {
   // support /listing/ID and ?listing=ID
   const pathMatch = window.location.pathname.match(/\/listing\/(.+)/);
   const urlId = pathMatch ? pathMatch[1] : new URLSearchParams(window.location.search).get('listing');
-  if (urlId) openDetail(String(urlId));
+  if (urlId) {
+    if (listings.some(x => String(x.id) === String(urlId))) openDetail(String(urlId));
+    else { history.replaceState({ page: 'listings' }, '', '/listings'); showPage('listings'); showToast('This listing is no longer available'); }
+  }
 }
 
 function showLoadingState() {

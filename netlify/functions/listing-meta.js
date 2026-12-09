@@ -6,6 +6,7 @@
 //
 // Sheet column names vary (e.g. "amount" or "price", "key" or "key_details"),
 // so field lookup mirrors buildCOL()'s alias matching in index.html.
+const { getHidden } = require('../lib/listing-visibility');
 const API_URL = 'https://script.google.com/macros/s/AKfycbw6K2kW3AOpA_PNN6G9b0MArcjVzn9_Hc-E8v8UKrBAgH0TBZSZt9956Ntf1utrBUjIUQ/exec';
 
 const ALIASES = {
@@ -87,14 +88,16 @@ exports.handler = async (event) => {
   const origin = `https://${host}`;
 
   try {
-    const [htmlRes, data] = await Promise.all([
+    const [htmlRes, data, hidden] = await Promise.all([
       fetch(`${origin}/index.html`),
       getListings().catch(() => null),
+      getHidden().catch(() => []),
     ]);
     if (!htmlRes.ok) throw new Error('index.html fetch failed: ' + htmlRes.status);
     let html = await htmlRes.text();
 
-    const listing = (id && data) ? (data.find(row => pick(row, 'id') === id) || null) : null;
+    // a listing hidden in /admin gets no preview: the page just shows the site's own title and logo
+    const listing = (id && data && !hidden.includes(id)) ? (data.find(row => pick(row, 'id') === id) || null) : null;
 
     if (listing) {
       const location = pick(listing, 'location');
@@ -149,7 +152,7 @@ exports.handler = async (event) => {
 
     return {
       statusCode: 200,
-      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=0, must-revalidate', 'Netlify-CDN-Cache-Control': 'public, max-age=30' },
       body: html,
     };
   } catch (err) {
