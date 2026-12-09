@@ -4,6 +4,7 @@
 // Drive-folder photo lists are resolved here once, instead of one request per
 // listing in every visitor's browser.
 const { listFolderImages } = require('./drive-folder');
+const { getHidden } = require('../lib/listing-visibility');
 
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw6K2kW3AOpA_PNN6G9b0MArcjVzn9_Hc-E8v8UKrBAgH0TBZSZt9956Ntf1utrBUjIUQ/exec';
 
@@ -11,10 +12,13 @@ const folderIdOf = url => (String(url || '').match(/\/folders\/([a-zA-Z0-9_-]+)/
 
 exports.handler = async () => {
   try {
+    const hiddenP = getHidden().catch(err => { console.warn('hidden listings', err.message); return []; });
     const res = await fetch(APPS_SCRIPT_URL, { redirect: 'follow' });
     if (!res.ok) throw new Error('Sheet HTTP ' + res.status);
-    const listings = await res.json();
-    if (!Array.isArray(listings)) throw new Error((listings && listings.error) || 'Unexpected sheet response');
+    const all = await res.json();
+    if (!Array.isArray(all)) throw new Error((all && all.error) || 'Unexpected sheet response');
+    const hidden = new Set(await hiddenP);
+    const listings = all.filter(l => !hidden.has(String(l.id ?? '').trim()));   // hidden from the website in /admin → Edit
 
     await Promise.all(listings.map(async l => {
       const folderId = folderIdOf(l.photos);

@@ -801,6 +801,12 @@ const API_URL          = 'https://script.google.com/macros/s/AKfycbw6K2kW3AOpA_P
 const SUBMIT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbw6K2kW3AOpA_PNN6G9b0MArcjVzn9_Hc-E8v8UKrBAgH0TBZSZt9956Ntf1utrBUjIUQ/exec';
 
 let allListings = [];
+let hiddenListings = new Set();   // listing ids hidden from the public website
+const isHiddenListing = l => hiddenListings.has(String(l.id ?? '').trim());
+async function loadHiddenListings() {
+  try { const d = await (await fetch('/.netlify/functions/listing-visibility', { cache: 'no-store' })).json(); hiddenListings = new Set((d.hidden || []).map(String)); }
+  catch (e) { console.warn('hidden listings', e); }
+}
 let netlifyIdentity;
 
 // ── AUTH ──────────────────────────────────────────────
@@ -845,7 +851,7 @@ function logout() {
 // ── LISTINGS ──────────────────────────────────────────
 async function loadListings() {
   try {
-    const res = await fetch(API_URL, { cache: 'no-store', redirect: 'follow' });
+    const [res] = await Promise.all([fetch(API_URL, { cache: 'no-store', redirect: 'follow' }), loadHiddenListings()]);
     const data = await res.json();
     allListings = data || [];
     updateStats();
@@ -873,9 +879,10 @@ function renderListingsTable(list) {
       : '<span class="bdg bdg-sale">Sale</span>';
     const exBdg = String(l.exclusive||'').toUpperCase() === 'TRUE'
       ? ' <span class="bdg bdg-ex">Exclusive</span>' : '';
-    return `<tr>
+    const hidBdg = isHiddenListing(l) ? ' <span class="bdg" style="background:#E5E7EB;color:#374151">Hidden</span>' : '';
+    return `<tr${isHiddenListing(l) ? ' style="opacity:.55"' : ''}>
       <td style="max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;color:var(--ink)">${esc(l.location||'—')}</td>
-      <td>${dealBdg}${exBdg}</td>
+      <td>${dealBdg}${exBdg}${hidBdg}</td>
       <td class="tbl-price">${esc(l.price||l.amount||'—')}</td>
       <td style="max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink3)">${esc(l.location||'—')}</td>
       <td><div class="tbl-actions">
@@ -2233,6 +2240,7 @@ const EDIT_LISTING_STEPS = [
       { id:'el-type',      label:'Property Type',  type:'text', list:'el-type-list', hint:'Pick a suggestion or type your own, e.g. Residential H&L, Lot Only, Condominium' },
       { id:'el-location',  label:'Location',       type:'text' },
       { id:'el-exclusive', label:'',               type:'checkbox', text:'Mark as an Exclusive listing' },
+      { id:'el-hidden',    label:'',               type:'checkbox', text:'Hide this listing from the website' },
     ]
   },
   {
@@ -2285,6 +2293,7 @@ function eListingValues(l) {
     video:       l.video || '',
     thumbnail:   l.thumbnail || '',
     photos:      l.photos || '',
+    hidden:      isHiddenListing(l),
   };
 }
 
@@ -2298,6 +2307,7 @@ function openEditListing(id) {
   eData['el-type']      = v.type;
   eData['el-location']  = v.location;
   eData['el-exclusive'] = v.exclusive ? 'Yes' : 'No';
+  eData['el-hidden']    = v.hidden ? 'Yes' : 'No';
   eData['el-lot']       = v.lot_area;
   eData['el-floor']     = v.floor_area;
   eData['el-price']     = v.price;
@@ -2528,6 +2538,7 @@ function eEditedValues() {
     type:        eData['el-type'],
     location:    eData['el-location'],
     exclusive:   eData['el-exclusive'] === 'Yes',
+    hidden:      eData['el-hidden'] === 'Yes',
     lot_area:    eData['el-lot'],
     floor_area:  eData['el-floor'],
     price:       String(eData['el-price']||'').replace(/[₱\s]/g, ''),  // the site can't parse a ₱ prefix
@@ -2536,7 +2547,7 @@ function eEditedValues() {
   };
 }
 const E_FIELD_LABELS = {
-  deal:'Deal', type:'Type', location:'Location', exclusive:'Exclusive', lot_area:'Lot Area',
+  deal:'Deal', type:'Type', location:'Location', exclusive:'Exclusive', hidden:'Hidden from website', lot_area:'Lot Area',
   floor_area:'Floor Area', price:'Price', key_details:'Key Features', video:'Video',
 };
 function eKeptPhotosValue() {
@@ -2553,7 +2564,7 @@ function ePhotosChanged() {
 function renderEditReview() {
   document.getElementById('eProgressBar').style.width = '100%';
   const now = eEditedValues();
-  const fmt = (k, v) => k === 'exclusive' ? (v ? 'Yes' : 'No') : (String(v) || '—');
+  const fmt = (k, v) => k === 'exclusive' || k === 'hidden' ? (v ? 'Yes' : 'No') : (String(v) || '—');
   const rows = eChangedFields().map(k =>
     `<div class="wizard-review-row"><span class="wizard-review-label">${E_FIELD_LABELS[k]}</span>
       <span class="wizard-review-value"><s style="color:var(--ink4);font-weight:500">${esc(fmt(k, eOriginal[k]))}</s><br>${esc(fmt(k, now[k]))}</span></div>`);
@@ -2600,13 +2611,29 @@ async function submitEditListing(btn) {
     }
     btn.textContent = 'Saving…';
 
-    const res = await fetch('/.netlify/functions/update-listing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.error) throw new Error(data.error || 'Failed to save listing (HTTP ' + res.status + ')');
+    // hide / show on the website is stored separately from the Listings sheet
+    const hideChanged = 'hidden' in payload, hideTo = payload.hidden;
+    delete payload.hidden;
+    if (hideChanged) {
+      const r = await fetch('/.netlify/functions/listing-visibility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify({ id: eListing.id, hidden: hideTo }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.error) throw new Error(d.error || 'Failed to hide/show listing (HTTP ' + r.status + ')');
+      hiddenListings = new Set((d.hidden || []).map(String));
+    }
+
+    if (Object.keys(payload).length > 1) {
+      const res = await fetch('/.netlify/functions/update-listing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) throw new Error(data.error || 'Failed to save listing (HTTP ' + res.status + ')');
+    }
 
     // mirror the change locally using the sheet's own column names
     const sheetKey = { lot_area:'lot', floor_area:'floor', price:'amount', key_details:'key' };
@@ -2617,7 +2644,7 @@ async function submitEditListing(btn) {
     });
     updateStats();
     renderListingsTable(allListings);
-    showToast('✓ Listing updated — live on the site');
+    showToast(hideChanged && Object.keys(payload).length === 1 ? (hideTo ? '✓ Listing hidden from the website' : '✓ Listing is visible on the website again') : '✓ Listing updated — live on the site');
     closeEditModal();
   } catch (err) {
     console.error('Update listing error:', err);

@@ -2251,7 +2251,9 @@ async function fetchListingsData() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (!data || !data.length) throw new Error('Empty response');
-    return data;
+    let hidden = [];
+    try { hidden = (await (await fetch('/.netlify/functions/listing-visibility')).json()).hidden || []; } catch { /* show all */ }
+    return data.filter(l => !hidden.includes(String(l.id ?? '').trim()));
   }
 }
 
