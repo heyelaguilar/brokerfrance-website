@@ -3252,9 +3252,9 @@ const cusaLine = (t, period) => {
 const dmy = d => { if (!d) return ''; if (!/^\d{4}-\d{2}-\d{2}/.test(d)) return String(d); const x = new Date(d + 'T00:00:00'); return x.getDate() + ' ' + x.toLocaleString('en-US', { month: 'short' }) + ' ' + x.getFullYear(); };
 function soaRows(bill, noSheetPD){
   if (bill.kind === 'past') { const t = tn(bill.tenant_id), total = r2(bill.lines.reduce((x, r) => x + r[1], 0));
-    return { t, rows: bill.lines.map(r => { const x = [r[0], r[1]]; x.pay = { type: 'pd', desc: r[0] }; return x; }), scope: bill.scope || 'PAST DUE', total, soaNo: `SOA-${bill.bill_date.replace(/-/g, '').slice(0, 6)}-PAST` }; }
+    return { t, rows: bill.lines.map(r => { const x = [r[0], r[1]]; x.pay = { type: 'pd', desc: r[0] }; x.od = r[1] > 0; return x; }), scope: bill.scope || 'PAST DUE', total, soaNo: `SOA-${bill.bill_date.replace(/-/g, '').slice(0, 6)}-PAST` }; }
   if (bill.kind === 'charge') { const t = tn(bill.tenant_id) || {}; const d = String(bill.description || 'CHARGE').toUpperCase();
-    return { t, rows: [Object.assign([d, num(bill.amount)], { pay: { type: 'charge', id: bill.id } })], scope: d.replace(/\s*\(.*\)\s*$/, ''), total: num(bill.amount), soaNo: `SOA-${String(bill.bill_date).replace(/-/g, '').slice(0, 6)}-${String(bill.id).replace(/[^a-z0-9]/gi, '').slice(-5).toUpperCase()}` }; }
+    return { t, rows: [Object.assign([d, num(bill.amount)], { pay: { type: 'charge', id: bill.id }, od: !!bill.due_date && String(bill.due_date) < today() })], scope: d.replace(/\s*\(.*\)\s*$/, ''), total: num(bill.amount), soaNo: `SOA-${String(bill.bill_date).replace(/-/g, '').slice(0, 6)}-${String(bill.id).replace(/[^a-z0-9]/gi, '').slice(-5).toUpperCase()}` }; }
   // only what's still unpaid: payments received are applied to this month's rent/CUSA first, then to the past due
   const D = soaData(bill), { t, s, u } = D, mo = MON(bill.period), rm = rentMonths(t);
   const led = [];   // [description, amount, scope, kind]
@@ -3282,7 +3282,7 @@ function soaRows(bill, noSheetPD){
   const cusaMo = cusaCover(t, bill.period);
   if (num(bill.cusa) && !num(t.cusa_lag)) led.push([cusaLine(t, bill.period), num(bill.cusa), 'CUSA', 'cur']);
   if (num(bill.other_amt)) led.push([(bill.other_label || 'OTHER CHARGES').toUpperCase(), num(bill.other_amt), 'OTHER', 'cur']);
-  if (num(bill.penalty)) led.push([num(bill.penalty_pct) ? `PENALTY (${num(bill.penalty_pct)}% OF PAST DUE ${peso(r2(num(bill.penalty) * 100 / num(bill.penalty_pct)))})` : 'PENALTY', num(bill.penalty), 'PENALTY', 'cur']);
+  if (num(bill.penalty)) led.push([num(bill.penalty_pct) ? `PENALTY (${num(bill.penalty_pct)}% OF UNPAID PAST DUE ${peso(r2(num(bill.penalty) * 100 / num(bill.penalty_pct)))})` : 'PENALTY', num(bill.penalty), 'PENALTY', 'cur']);
   if (num(bill.ewt)) led.push([`LESS: ${num(t.ewt_pct)}% EWT ON RENT (BIR 2307)`, -num(bill.ewt), '', 'cur']);
   const curFirst = led.filter(r => r[3] === 'cur' && r[1] > 0), pastFirst = led.filter(r => r[3] === 'past');
   const apply = (amt, order) => { order.forEach(r => { const pay = Math.min(amt, r[1] - (r.paid || 0)); if (pay > 0) { r.paid = r2((r.paid || 0) + pay); amt = r2(amt - pay); } }); return amt; };
@@ -3291,19 +3291,21 @@ function soaRows(bill, noSheetPD){
     left = r2(left + apply(num(p.amount), pm >= bill.period ? [...curFirst, ...pastFirst] : [...mine, ...pastFirst.filter(r => r.per !== pm), ...curFirst])); });
   left = r2(left + apply(led.filter(r => r[1] < 0).reduce((x, r) => x - r[1], 0), curFirst));   // EWT credit goes to this month's rent
   const rows = [], scope = new Set();
-  led.filter(r => r[3] === 'past').forEach(r => { const rem = r2(r[1] - (r.paid || 0)); if (rem > 0.004) { rows.push(Object.assign([r.paid ? r[0] + ' – BALANCE' : r[0], rem], { pay: { type: 'rent' } })); scope.add('PAST DUE'); } });
+  led.filter(r => r[3] === 'past').forEach(r => { const rem = r2(r[1] - (r.paid || 0)); if (rem > 0.004) { rows.push(Object.assign([r.paid ? r[0] + ' – BALANCE' : r[0], rem], { pay: { type: 'rent' }, od: true })); scope.add('PAST DUE'); } });
   const prevM = (() => { const [y, mo] = bill.period.split('-').map(Number); const d = new Date(y, mo - 2, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); })();
   const pastCut = pastCutOf(bill.period, t);   // Dec SOA: Sep and older are past due; Oct and Nov are this billing
-  u.past.forEach(r => { const recent = (r[4] || '') >= pastCut; rows.push(Object.assign([recent || r[1] < 0 ? r[3] : `PAST DUE: ${r[3]}`, r[1]], { pay: r[5] })); scope.add(recent ? (r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()) : 'PAST DUE'); });
+  u.past.forEach(r => { const recent = (r[4] || '') >= pastCut; rows.push(Object.assign([recent || r[1] < 0 ? r[3] : `PAST DUE: ${r[3]}`, r[1]], { pay: r[5], od: r[1] > 0 })); scope.add(recent ? (r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()) : 'PAST DUE'); });
   led.filter(r => r[3] === 'cur' && r[1] > 0).forEach(r => { const rem = r2(r[1] - (r.paid || 0)); if (rem > 0.004) { rows.push(Object.assign([r.paid ? r[0] + ' – BALANCE' : r[0], rem], { pay: { type: 'rent' } })); if (r[2]) scope.add(r[2]); } });
   u.cur.forEach(r => { rows.push(Object.assign([r[3], r[1]], { pay: r[5] })); scope.add(r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()); });
   if (left > 0.004) rows.push(['LESS: ADVANCE PAYMENT / CREDIT', -left]);
   if (pdSheetOn() && !noSheetPD) {   // the sheet's PastDue rows replace the computed past due lines
     for (let i = rows.length - 1; i >= 0; i--) if (/^PAST DUE/i.test(rows[i][0])) rows.splice(i, 1);
     scope.delete('PAST DUE');
-    const sp = pdSheetRows(t.id).map(r => Object.assign([String(r.description || '').trim() ? `PAST DUE: ${String(r.description).trim()}` : 'PAST DUE', num(r.amount)], { pay: { type: 'pd', desc: String(r.description || '').trim() || 'PAST DUE' } }));
+    const sp = pdSheetRows(t.id).map(r => Object.assign([String(r.description || '').trim() ? `PAST DUE: ${String(r.description).trim()}` : 'PAST DUE', num(r.amount)], { pay: { type: 'pd', desc: String(r.description || '').trim() || 'PAST DUE' }, od: num(r.amount) > 0 }));
     if (sp.length) { rows.unshift(...sp); const rest = [...scope]; scope.clear(); ['PAST DUE', ...rest].forEach(x => scope.add(x)); }
   }
+  const late = !!bill.due_date && String(bill.due_date) < today();
+  rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0]))) r.od = true; });
   const total = r2(rows.reduce((x, r) => x + r[1], 0));
   rows.forEach(r => { if (r.pay && r[1] > 0) r.pay.amount = r[1]; r[0] = String(r[0]).replace(/\s*[–—]\s*/g, ' ').replace(/\s*·\s*/g, ', ').replace(/\s+/g, ' ').trim(); });
   const sc = [...scope], scopeTxt = sc.length > 1 ? sc.slice(0, -1).join(', ') + ' & ' + sc[sc.length - 1] : sc.join('');
@@ -3387,7 +3389,7 @@ function openSOA(billId){
   const ed = soaEdits[b.id];
   $('m-body').innerHTML = `${ed ? `<div class="muted" style="margin-bottom:6px"><b style="color:var(--amber,#b45309)">Edited</b> — PDF, JPG, Copy image and Print use your edits. Not saved to the sheet. <a href="#" onclick="event.preventDefault();delete soaEdits['${b.id}'];openSOA('${b.id}')">Undo edits</a></div>` : ''}<div class="soa-wrap"><div class="soa">${soaHTML(b)}</div></div><div class="muted">To: <b>${esc(t?.email || 'no email on file')}</b>${t?.cc_email?' · CC: '+esc(t.cc_email):''}${set('soa_cc')?' · CC: '+esc(set('soa_cc')):''}</div>`;
   const penB = b.kind ? 0 : penaltyBase(b);
-  const penBox = !b.kind ? `<label class="inl" title="Optional. Blank or 0 = no penalty. Computed on the past due (unpaid from previous months) on this SOA." style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink3);margin-right:6px;white-space:nowrap">Penalty % <span style="font-weight:400">(past due ${peso(penB)})</span><input id="soa-pen" type="number" min="0" step="0.01" value="${num(b.penalty_pct) || ''}" placeholder="none" style="width:70px" onchange="soaSetPenalty('${b.id}', this)"></label>` : '';
+  const penBox = !b.kind ? `<label class="inl" title="Optional. Blank or 0 = no penalty. Computed on every unpaid line that is past its due date." style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink3);margin-right:6px;white-space:nowrap">Penalty % <span style="font-weight:400">(unpaid past due ${peso(penB)})</span><input id="soa-pen" type="number" min="0" step="0.01" value="${num(b.penalty_pct) || ''}" placeholder="none" style="width:70px" onchange="soaSetPenalty('${b.id}', this)"></label>` : '';
   $('m-foot').innerHTML = `<div class="left">${b.kind ? '' : penBox}<button class="btn ghost" onclick="soaEditForm('${b.id}')">Edit</button><button class="btn ghost" onclick="downloadSOA('${b.id}')">PDF</button><button class="btn ghost" onclick="soaJPG('${b.id}', this)">JPG</button><button class="btn ghost" onclick="soaCopy('${b.id}', this)">Copy image</button><button class="btn ghost" onclick="printSOA('${b.id}')">Print</button></div><button class="btn ghost" onclick="closeForm()">Close</button><button class="btn ghost" onclick="soaPayForm('${b.id}')">Record payment</button><button class="btn" onclick="sendSOA('${b.id}',this)" ${t?.email?'':'disabled'}>Email to tenant</button>`;
   $('ovl').classList.add('on');
 }
@@ -3398,13 +3400,13 @@ const soaEdits = {};
 function soaEffBill(b){ const e = soaEdits[b.id]; return e ? { ...b, bill_date: e.bill_date || b.bill_date, due_date: e.due_date || b.due_date } : b; }
 function soaView(b){
   const R = soaRows(b), e = soaEdits[b.id]; if (!e) return R;
-  const rows = e.rows.filter(r => String(r[0]).trim() || num(r[1])).map(r => [String(r[0]).trim(), r2(num(r[1]))]);
+  const rows = e.rows.filter(r => String(r[0]).trim() || num(r[1])).map(r => Object.assign([String(r[0]).trim(), r2(num(r[1]))], { od: !!r[2] }));
   return { ...R, t: { ...R.t, tenant_name: e.client || R.t.tenant_name }, scope: e.scope ?? R.scope, rows, total: r2(rows.reduce((x, r) => x + r[1], 0)) };
 }
 let soaEd = null;
 function soaEditForm(id){
   const b = billish(id), R = soaView(soaEffBill(b)), eb = soaEffBill(b);
-  soaEd = { id, client: R.t.tenant_name || R.t.trade_name || '', scope: R.scope || '', bill_date: eb.bill_date, due_date: eb.due_date, rows: R.rows.map(r => [r[0], r[1]]) };
+  soaEd = { id, client: R.t.tenant_name || R.t.trade_name || '', scope: R.scope || '', bill_date: eb.bill_date, due_date: eb.due_date, rows: R.rows.map(r => [r[0], r[1], r.od && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) ? 1 : 0]) };
   $('modal').classList.add('wide'); $('m-body').className = 'body one';
   $('m-title').textContent = 'Edit SOA · ' + soaEd.client;
   soaEdRender();
@@ -3413,31 +3415,32 @@ function soaEditForm(id){
 }
 function soaEdRender(){
   const E = soaEd, inp = 'style="width:100%"';
-  const pastDue = r2(E.rows.filter(r => /^PAST DUE/i.test(String(r[0]).trim()) && num(r[1]) > 0).reduce((x, r) => x + num(r[1]), 0));
+  const pastDue = soaEdBase();
   $('m-body').innerHTML = `<div class="fgrid" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
       <div class="fld"><label>Client name</label><input ${inp} value="${esc(E.client)}" oninput="soaEd.client=this.value"></div>
       <div class="fld"><label>Scope</label><input ${inp} value="${esc(E.scope)}" oninput="soaEd.scope=this.value"></div>
       <div class="fld"><label>Billing date</label><input ${inp} type="date" value="${esc(E.bill_date)}" oninput="soaEd.bill_date=this.value"></div>
       <div class="fld"><label>Due date</label><input ${inp} type="date" value="${esc(E.due_date)}" oninput="soaEd.due_date=this.value"></div></div>
-    <table class="bill-tbl"><tr><th>Description</th><th class="num" style="width:160px">Amount</th><th style="width:40px"></th></tr>
-    ${E.rows.map((r, i) => `<tr><td><input ${inp} value="${esc(r[0])}" oninput="soaEd.rows[${i}][0]=this.value"></td><td><input ${inp} type="number" step="0.01" style="width:100%;text-align:right" value="${r[1] === '' ? '' : num(r[1])}" oninput="soaEd.rows[${i}][1]=this.value;soaEdTotal()"></td><td><button class="btn sm ghost" title="Remove line" onclick="soaEd.rows.splice(${i},1);soaEdRender()">×</button></td></tr>`).join('')}
-    <tr><td style="text-align:right;font-weight:800">GRAND TOTAL</td><td class="num"><b id="se-total"></b></td><td></td></tr></table>
+    <table class="bill-tbl"><tr><th>Description</th><th class="num" style="width:160px">Amount</th><th style="width:90px;text-align:center" title="Unpaid and past due: included in the penalty">With penalty</th><th style="width:40px"></th></tr>
+    ${E.rows.map((r, i) => `<tr><td><input ${inp} value="${esc(r[0])}" oninput="soaEd.rows[${i}][0]=this.value"></td><td><input ${inp} type="number" step="0.01" style="width:100%;text-align:right" value="${r[1] === '' ? '' : num(r[1])}" oninput="soaEd.rows[${i}][1]=this.value;soaEdTotal()"></td><td style="text-align:center">${/^PENALTY\b/i.test(String(r[0]).trim()) ? '' : `<input type="checkbox" ${r[2] ? 'checked' : ''} onchange="soaEd.rows[${i}][2]=this.checked?1:0;soaEdRender()">`}</td><td><button class="btn sm ghost" title="Remove line" onclick="soaEd.rows.splice(${i},1);soaEdRender()">×</button></td></tr>`).join('')}
+    <tr><td style="text-align:right;font-weight:800">GRAND TOTAL</td><td class="num"><b id="se-total"></b></td><td></td><td></td></tr></table>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
-      <button class="btn sm ghost" onclick="soaEd.rows.push(['','']);soaEdRender()">Add line</button>
+      <button class="btn sm ghost" onclick="soaEd.rows.push(['','',0]);soaEdRender()">Add line</button>
       <span style="flex:1"></span>
-      <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink3)">Penalty % on unpaid / past due <span style="font-weight:400">(${peso(pastDue)})</span>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink3)">Penalty % on unpaid past due <span style="font-weight:400">(${peso(pastDue)})</span>
         <input id="se-pct" type="number" min="0" step="0.01" placeholder="%" style="width:70px"></label>
       <button class="btn sm ghost" onclick="soaEdPenalty()">Add penalty</button></div>
-    <div class="muted" style="margin-top:8px">Penalty is computed on lines that start with "PAST DUE". Edit or remove the penalty line like any other line.</div>`;
+    <div class="muted" style="margin-top:8px">All unpaid lines that are past due are ticked "With penalty" (past due, previous months' utilities, and this month's charges once the due date has passed). Untick or tick to change what the penalty covers, then click Add penalty again.</div>`;
   soaEdTotal();
 }
+const soaEdBase = () => r2(soaEd.rows.filter(r => r[2] && num(r[1]) > 0 && !/^PENALTY\b/i.test(String(r[0]).trim())).reduce((x, r) => x + num(r[1]), 0));
 function soaEdTotal(){ const el = $('se-total'); if (el) el.textContent = peso(r2(soaEd.rows.reduce((x, r) => x + num(r[1]), 0))); }
 function soaEdPenalty(){
   const pct = num($('se-pct').value); if (!(pct > 0)) return toast('Type the penalty %');
-  const base = r2(soaEd.rows.filter(r => /^PAST DUE/i.test(String(r[0]).trim()) && num(r[1]) > 0).reduce((x, r) => x + num(r[1]), 0));
-  if (!base) return toast('No PAST DUE lines to compute the penalty on — add the penalty as a line instead');
+  const base = soaEdBase();
+  if (!base) return toast('No line is ticked "With penalty"');
   soaEd.rows = soaEd.rows.filter(r => !/^PENALTY\b/i.test(String(r[0]).trim()));   // one penalty line
-  soaEd.rows.push([`PENALTY (${pct}% OF PAST DUE ${peso(base)})`, r2(base * pct / 100)]);
+  soaEd.rows.push([`PENALTY (${pct}% OF UNPAID PAST DUE ${peso(base)})`, r2(base * pct / 100), 0]);
   soaEdRender();
 }
 function soaEditDone(){
@@ -3449,7 +3452,7 @@ function soaEditDone(){
 // Optional penalty: % typed on the SOA × the past due on it (unpaid from previous months), saved on that SOA
 function penaltyBase(b){
   const nb = { ...b, penalty: 0, penalty_pct: 0, total: r2(num(b.total) - num(b.penalty)) };
-  return r2(soaRows(nb).rows.filter(r => /^PAST DUE/i.test(r[0]) && r[1] > 0).reduce((x, r) => x + r[1], 0));
+  return r2(soaRows(nb).rows.filter(r => r.od && r[1] > 0).reduce((x, r) => x + r[1], 0));
 }
 async function soaSetPenalty(id, el){
   const b = byId('Bills', id); if (!b) return;
