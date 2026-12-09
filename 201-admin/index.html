@@ -590,6 +590,7 @@ const FORMS = {
     ['soa_status','SOA','select',['Send','Hold']],['soa_days_before','Send SOA this many days before due','number'],
     ['check_lead_days','Sends one check a month, this many days before check date (blank = gives a set of PDCs)','number'],['pdc_follow_up','PDC follow-up (shows in Needs attention until checks are on file)','text'],
     ['ewt_pct','EWT withheld by tenant (%)','number'],
+    ['penalty_pct','Automatic penalty % on unpaid past due, every SOA (blank = none)','number'],
     ['cusa_mode','CUSA','select',['Per sqm','Fixed','None']],['cusa_value','CUSA rate per sqm or fixed amount (blank = default rate)','number'],
     ['security_deposit','Security deposit held (₱)','number'],
     ['elec_rate','Own Meralco rate ₱/kWh (blank = monthly rate)','number'],['water_rate','Own water rate ₱/cu.m (blank = default)','number'],
@@ -889,6 +890,15 @@ async function coffeeStoryNovRent(){
     await save('Settings', { id:'mig_cs_rent_2026_11', value: new Date().toISOString() });
     S.mig_cs_rent_2026_11 = '1';
   } catch(e){ console.error('coffee story payment failed', e); }
+}
+async function squeezePenalty10(){   // Squeeze Spot: 10% penalty on unpaid past due, added to every SOA automatically
+  if (DEMO || S.mig_squeeze_penalty10) return;
+  const t = DB.Tenants.find(x => [x.tenant_name, x.trade_name].join(' ').toLowerCase().includes('squeeze'));
+  try {
+    if (t && num(t.penalty_pct) !== 10) await save('Tenants', { ...t, penalty_pct: 10 });
+    await save('Settings', { id:'mig_squeeze_penalty10', value: new Date().toISOString() });
+    S.mig_squeeze_penalty10 = '1';
+  } catch(e){ console.error('squeeze penalty failed', e); }
 }
 async function squeezeSpotNov(){
   if (DEMO || S.mig_squeeze_nov_2026_11) return;
@@ -1590,6 +1600,7 @@ async function reload(){
     await bedooNoCusa();
     await coffeeStoryNovRent();
     await squeezeSpotNov();
+    await squeezePenalty10();
     await beautifulLifeArrears();
     await coffeeStoryArrears();
     await akmasArrears();
@@ -3197,6 +3208,14 @@ async function saveBills(silent, only){
       elec_prev:g.elec_prev??'', elec_curr:g.elec_curr??'', elec_rate:c.elec_rate, elec_amt:c.elec_amt,
       waste:c.waste, other_label:g.other_label||'', other_amt:c.other_amt, penalty:c.penalty, ewt:c.ewt, total:c.total, util_thru: utilThruDefault(Pt, t),
       status: b && b.status === 'Sent' && Math.abs(num(b.total) - c.total) < 0.005 ? 'Sent' : 'Draft' };
+    // automatic penalty (tenant's %) on every unpaid past-due line; a % typed on the SOA wins; fixed once the SOA is sent
+    const typed = b && b.penalty_pct !== '' && b.penalty_pct != null;
+    const pct = typed ? num(b.penalty_pct) : num(t.penalty_pct);
+    if (pct > 0 && !(b && b.sent_at)) {
+      const pen = r2(penaltyBase({ ...row, penalty: 0, total: r2(c.total - c.penalty) }) * pct / 100);
+      Object.assign(row, { penalty_pct: pct, penalty: pen, total: r2(c.total - c.penalty + pen) });
+      if (b && b.status === 'Sent' && Math.abs(num(b.total) - row.total) < 0.005) row.status = 'Sent';
+    }
     return row;
   });
   const btn = $('btn-save-bills'); btn.disabled = true; btn.textContent = 'Saving…';
@@ -3459,7 +3478,7 @@ async function soaSetPenalty(id, el){
   const pct = Math.max(0, num(el.value)), base = penaltyBase(b), pen = pct > 0 ? r2(base * pct / 100) : 0;
   el.disabled = true;
   try {
-    await save('Bills', { ...b, penalty_pct: pct || '', penalty: pen, total: r2(num(b.total) - num(b.penalty) + pen), status: b.sent_at ? b.status : 'Draft' });
+    await save('Bills', { ...b, penalty_pct: String(pct), penalty: pen, total: r2(num(b.total) - num(b.penalty) + pen), status: b.sent_at ? b.status : 'Draft' });
     openSOA(id); if (tab === 'billing') rBilling();
     toast(pen ? `Penalty ${pct}% = ${peso(pen)} added` : 'Penalty removed');
   } catch(e){ el.disabled = false; toast('Save failed: ' + e.message); }
