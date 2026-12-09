@@ -7,7 +7,7 @@ const SCHEMA = {
              'due_day','payment_mode','rent_payment','cusa_payment','rent_frequency','soa_status','soa_days_before','check_lead_days','pdc_follow_up','lease_start','lease_end','security_deposit','status','notes','updated','cusa_lag','cusa_range','util_same_month'],
   Bills:    ['id','tenant_id','period','bill_date','due_date',
              'rent','rent_vat','cusa','water_prev','water_curr','water_rate','water_amt',
-             'elec_prev','elec_curr','elec_rate','elec_amt','waste','other_label','other_amt','penalty','ewt',
+             'elec_prev','elec_curr','elec_rate','elec_amt','waste','other_label','other_amt','penalty','penalty_pct','ewt',
              'total','util_thru','util_meralco','status','sent_at','notes','updated'],
   Payments: ['id','tenant_id','date','amount','method','bank','reference','pdc_id','or_no','applies_to','proof_url','notes','by','updated'],
   PDCs:     ['id','tenant_id','check_no','bank','amount','check_date','for_period','status','deposited_date','cleared_date','payment_id','notes','updated'],

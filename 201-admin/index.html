@@ -558,7 +558,6 @@ const SETTINGS_FIELDS = [
   ['h','Billing defaults'],
   ['vat_on','Charge VAT on rent','select','off',['off','on']],
   ['vat_pct','VAT % on rent (used only when VAT is on)','number','12'],
-  ['penalty_pct','Late penalty % per month on unpaid balance (0 = none)','number','0'],
   ['cusa_rate','Default CUSA rate (₱ per sqm)','number','0'],
   ['elec_rate','Default Meralco rate (₱/kWh)','number','0'],
   ['water_rate','Default water rate (₱/cu.m)','number','0'],
@@ -1771,7 +1770,9 @@ function computeBill(t, period, inp){
   const other_amt = num(inp.other_amt);
   const ewt = r2(rent * num(t.ewt_pct) / 100);
   const summ = soaSummary(t.id, period, inp.bill_date);
-  const penalty = num(set('penalty_pct')) > 0 && summ.unpaid > 0 ? r2(summ.unpaid * num(set('penalty_pct')) / 100) : 0;
+  void summ;
+  const saved = DB.Bills.find(b => b.tenant_id === t.id && b.period === period);
+  const penalty = saved && num(saved.penalty_pct) > 0 ? num(saved.penalty) : 0;   // optional, typed per SOA
   const total = r2(rent + rent_vat + cusa + water_amt + elec_amt + waste + other_amt + penalty - ewt);
   return { rent, rent_vat, cusa, water_rate, water_amt, elec_rate, elec_amt, waste, other_amt, penalty, ewt, total };
 }
@@ -3218,7 +3219,7 @@ function soaData(bill){
   if (false) lines.push([`Electricity / Meralco${bill.elec_curr!==''?` (${bill.elec_prev} → ${bill.elec_curr} = ${r2(num(bill.elec_curr)-num(bill.elec_prev))} kWh × ${peso(bill.elec_rate)})`:''}`, bill.elec_amt]);
 
   if (num(bill.other_amt)) lines.push([bill.other_label || 'Other charges', bill.other_amt]);
-  if (num(bill.penalty)) lines.push([`Penalty ${num(set('penalty_pct'))}% on unpaid balance`, bill.penalty]);
+  if (num(bill.penalty)) lines.push([`Penalty ${num(bill.penalty_pct)}% on past due`, bill.penalty]);
   if (num(bill.ewt)) lines.push([`Less: ${num(t.ewt_pct)}% EWT on rent (submit BIR Form 2307)`, -num(bill.ewt)]);
   const u = t.id ? soaUtil(t, bill.period, utilThruDefault(bill.period, t)) : { cur: [], past: [], curTotal: 0, pastTotal: 0 };
   u.cur.forEach(([l, v]) => lines.push([l, v]));
@@ -3281,7 +3282,7 @@ function soaRows(bill, noSheetPD){
   const cusaMo = cusaCover(t, bill.period);
   if (num(bill.cusa) && !num(t.cusa_lag)) led.push([cusaLine(t, bill.period), num(bill.cusa), 'CUSA', 'cur']);
   if (num(bill.other_amt)) led.push([(bill.other_label || 'OTHER CHARGES').toUpperCase(), num(bill.other_amt), 'OTHER', 'cur']);
-  if (num(bill.penalty)) led.push(['PENALTY', num(bill.penalty), 'PENALTY', 'cur']);
+  if (num(bill.penalty)) led.push([num(bill.penalty_pct) ? `PENALTY (${num(bill.penalty_pct)}% OF PAST DUE ${peso(r2(num(bill.penalty) * 100 / num(bill.penalty_pct)))})` : 'PENALTY', num(bill.penalty), 'PENALTY', 'cur']);
   if (num(bill.ewt)) led.push([`LESS: ${num(t.ewt_pct)}% EWT ON RENT (BIR 2307)`, -num(bill.ewt), '', 'cur']);
   const curFirst = led.filter(r => r[3] === 'cur' && r[1] > 0), pastFirst = led.filter(r => r[3] === 'past');
   const apply = (amt, order) => { order.forEach(r => { const pay = Math.min(amt, r[1] - (r.paid || 0)); if (pay > 0) { r.paid = r2((r.paid || 0) + pay); amt = r2(amt - pay); } }); return amt; };
@@ -3383,10 +3384,26 @@ function openSOA(billId){
   $('m-title').textContent = b.kind === 'past' ? `SOA · ${b.name}` : b.kind === 'charge' ? `SOA · ${t?.tenant_name} · ${b.description}` : `SOA · ${t?.tenant_name} · ${fmtMonth(b.period)}`;
   $('m-body').className = 'body one';
   $('m-body').innerHTML = `<div class="soa-wrap"><div class="soa">${soaHTML(b)}</div></div><div class="muted">To: <b>${esc(t?.email || 'no email on file')}</b>${t?.cc_email?' · CC: '+esc(t.cc_email):''}${set('soa_cc')?' · CC: '+esc(set('soa_cc')):''}</div>`;
-  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="downloadSOA('${b.id}')">PDF</button><button class="btn ghost" onclick="soaJPG('${b.id}', this)">JPG</button><button class="btn ghost" onclick="soaCopy('${b.id}', this)">Copy image</button><button class="btn ghost" onclick="printSOA('${b.id}')">Print</button></div><button class="btn ghost" onclick="closeForm()">Close</button><button class="btn ghost" onclick="soaPayForm('${b.id}')">Record payment</button><button class="btn" onclick="sendSOA('${b.id}',this)" ${t?.email?'':'disabled'}>Email to tenant</button>`;
+  const penBox = !b.kind && penaltyBase(b) > 0.004 ? `<label class="inl" title="Optional. Blank or 0 = no penalty" style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink3);margin-right:6px">Penalty % on past due <input id="soa-pen" type="number" min="0" step="0.01" value="${num(b.penalty_pct) || ''}" placeholder="none" style="width:70px" onchange="soaSetPenalty('${b.id}', this)"></label>` : '';
+  $('m-foot').innerHTML = `<div class="left">${penBox}<button class="btn ghost" onclick="downloadSOA('${b.id}')">PDF</button><button class="btn ghost" onclick="soaJPG('${b.id}', this)">JPG</button><button class="btn ghost" onclick="soaCopy('${b.id}', this)">Copy image</button><button class="btn ghost" onclick="printSOA('${b.id}')">Print</button></div><button class="btn ghost" onclick="closeForm()">Close</button><button class="btn ghost" onclick="soaPayForm('${b.id}')">Record payment</button><button class="btn" onclick="sendSOA('${b.id}',this)" ${t?.email?'':'disabled'}>Email to tenant</button>`;
   $('ovl').classList.add('on');
 }
 
+// Optional penalty: % typed on the SOA × the past due on it (unpaid from previous months), saved on that SOA
+function penaltyBase(b){
+  const nb = { ...b, penalty: 0, penalty_pct: 0, total: r2(num(b.total) - num(b.penalty)) };
+  return r2(soaRows(nb).rows.filter(r => /^PAST DUE/i.test(r[0]) && r[1] > 0).reduce((x, r) => x + r[1], 0));
+}
+async function soaSetPenalty(id, el){
+  const b = byId('Bills', id); if (!b) return;
+  const pct = Math.max(0, num(el.value)), base = penaltyBase(b), pen = pct > 0 ? r2(base * pct / 100) : 0;
+  el.disabled = true;
+  try {
+    await save('Bills', { ...b, penalty_pct: pct || '', penalty: pen, total: r2(num(b.total) - num(b.penalty) + pen), status: b.sent_at ? b.status : 'Draft' });
+    openSOA(id); if (tab === 'billing') rBilling();
+    toast(pen ? `Penalty ${pct}% = ${peso(pen)} added` : 'Penalty removed');
+  } catch(e){ el.disabled = false; toast('Save failed: ' + e.message); }
+}
 // Mark paid from the SOA: tick what was paid, attach proof, and each item is recorded where it belongs
 let soaPayCtx = null;
 function soaPayForm(id, fromTable){
