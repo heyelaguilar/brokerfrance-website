@@ -627,7 +627,7 @@ const FORMS = {
     ['active','Active','select',['Yes','No']],['notes','Notes','textarea',null,1]]},
   Payables: { title:'Bill', fields:[
     ['category','Bill','select',['Meralco','Primewater','Waste hauler','Bedoo Internet','Others']],['payee','Payee','text'],
-    ['billing_period','Billing period / Remarks','text',null,1],
+    ['billing_period','Particulars','text',null,1],
     ['bill_date','Bill date','date'],['due_date','Due date','date'],
     ['amount','Amount (₱)','number'],['bill_url','Copy of the bill (optional)','proof',null,1]]},
   PDCs: { title:'Check', fields:[
@@ -2802,7 +2802,7 @@ const PAY_FROM = ['Security Bank (BVI)','GCash (MFRG)','Cash','Check'];
 const pbOverdue = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date < today());
 const pbDueSoon = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date >= today() && b.due_date <= addDays(today(), 5));
 // ── Waste hauler: monthly payments (stored in Bills Payable, category "Waste hauler") ──
-// month of a hauler bill: its own id, else the month written in Billing period / Remarks ("Nov 2026"), else its dates
+// month of a hauler bill: its own id, else the month written in Particulars ("Nov 2026"), else its dates
 const whPeriod = x => { const k = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(20\d{2})\b/i.exec(x || ''); return k ? k[2] + '-' + String('janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(k[1].toLowerCase()) / 3 + 1).padStart(2, '0') : ''; };
 const whAmt = r => num(r.paid_amount) || num(r.amount);
 const whBills = m => DB.Payables.filter(r => r.category === 'Waste hauler' && whMonth(r) === m);   // also the ones added in Bills Payable
@@ -3257,7 +3257,7 @@ function rPayables(){
   const od = pbOverdue();
   $('pb-kpis').innerHTML = [['Total bills', peso(tot), '', ''], ['Paid', peso(paid), '', paid && paid >= tot ? 'good' : ''], ['Unpaid', peso(Math.max(0, tot - paid)), '', tot - paid > 0 ? 'bad' : 'good'], ['Overdue', peso(od.reduce((x,b) => x + num(b.amount), 0)), '', od.length ? 'bad' : 'good']]
     .map(([l,v,s,c]) => `<div class="card kpi ${c}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${esc(s)}</div></div>`).join('');
-  $('pb-wrap').innerHTML = list.length ? `<table class="condensed el-view"><tr><th>Due date</th><th>Bill</th><th>Billing period / Remarks</th><th class="num">Amount</th><th>Bill copy</th><th>Paid</th><th>From</th><th>Proof</th></tr>${list.map(b => {
+  $('pb-wrap').innerHTML = list.length ? `<table class="condensed el-view"><tr><th>Due date</th><th>Bill</th><th>Particulars</th><th class="num">Amount</th><th>Bill copy</th><th>Paid</th><th>From</th><th>Proof</th></tr>${list.map(b => {
       const paidB = b.status === 'Paid', late = !paidB && b.due_date < today();
       return `<tr class="click" onclick="openForm('Payables','${b.id}')"><td style="white-space:nowrap;${late ? 'color:var(--red);font-weight:800' : ''}">${fmtDate(b.due_date)}</td><td><b>${esc(b.category)}</b>${b.payee && b.payee !== b.category ? ` <span class="muted">${esc(b.payee)}</span>` : ''}</td><td class="muted">${esc(b.billing_period)}</td><td class="num"><b>${peso(b.amount).slice(1)}</b></td><td>${proofThumb(b.bill_url)}</td>
         <td style="white-space:nowrap">${paidB ? `<a href="#" style="color:var(--ink);text-decoration:none" onclick="event.stopPropagation();pbPay('${b.id}');return false" title="Edit payment">${fmtDate(b.paid_date)}</a>` : `<button class="btn sm" onclick="event.stopPropagation();pbPay('${b.id}')">Mark paid</button>`}</td>
@@ -4388,6 +4388,7 @@ function openForm(t, id, preset){
   wireProofZone();
   if (t === 'Payables') {   // the payee is asked only for Others; the rest fill it in by themselves
     const c = $('m-body').querySelector('[name=category]'), p = $('m-body').querySelector('[name=payee]'), auto = { 'Meralco':'Meralco', 'Primewater':'Primewater', 'Waste hauler':'Waste hauler', 'Bedoo Internet':'Bedoo' };
+    $('m-body').querySelector('[name=billing_period]').placeholder = 'e.g. Nov 2026';
     const show = () => { p.closest('.fld').style.display = c.value === 'Others' ? '' : 'none'; };
     c.onchange = () => { p.value = auto[c.value] || ''; show(); if (c.value === 'Others') p.focus(); };
     if (!id) p.value = auto[c.value] || ''; show();
