@@ -2125,7 +2125,20 @@ function pwBviMonth(m){
   });
   return r2(num(P.meralco_total) - ten);
 }
-function elBviMonth(m){ const P = DB.ElecPeriods.find(p => p.id === m); return P && P.bvi_share !== '' && P.bvi_share != null ? num(P.bvi_share) : null; }
+// Months entered through Save readings have no typed BVI share: compute it (Meralco bill less what the tenants pay) with the breakdown.
+// Months that carry a share from the old sheets keep it.
+function elWithBvi(p){
+  if (!p || !num(p.meralco_total) || (p.bvi_share !== '' && p.bvi_share != null)) return p;
+  const m = String(p.id), L = DB.Meters.filter(mt => utilOf(mt) === 'Meralco').map(mt => ({ mt, b: elBill(mt.id, m) })).sort((a, b) => num(a.mt.sort) - num(b.mt.sort));
+  const has = L.filter(x => x.b), amt = x => num(x.b.amount_override) || num(x.b.amount), ten = has.filter(x => x.mt.type !== 'Building'), bld = has.filter(x => x.mt.type === 'Building');
+  if (!ten.some(x => amt(x))) return p;
+  const sum = a => r2(a.reduce((x, y) => x + amt(y), 0)), share = r2(num(p.meralco_total) - sum(ten));
+  const kwh = x => x.b.curr !== '' && x.b.curr != null && x.b.prev !== '' && x.b.prev != null ? r2(num(x.b.curr) - num(x.b.prev)) : '';
+  const bd = [...ten.map(x => [meterName(x.mt) + meterSuffix(x.mt), kwh(x), amt(x), 'tenant']), ...bld.map(x => [meterName(x.mt) + meterSuffix(x.mt), kwh(x), amt(x), 'bvi']), ['201 Brookland', '', r2(share - sum(bld))]];
+  const missing = L.filter(x => !amt(x.b ? x : { b: {} }) && x.mt.active !== 'No' && x.mt.type !== 'Building').map(x => meterName(x.mt) + meterSuffix(x.mt));
+  return { ...p, bvi_share: share, breakdown: JSON.stringify(bd), bvi_missing: missing };
+}
+function elBviMonth(m){ const P = elWithBvi(DB.ElecPeriods.find(p => p.id === m)); return P && P.bvi_share !== '' && P.bvi_share != null ? num(P.bvi_share) : null; }
 function whBviMonth(m){ const b = DB.Payables.find(x => x.id === 'PB-WH-' + m), a = b ? num(b.paid_amount || b.amount) : 0; return a ? r2(a - whChargedMonth(m)) : null; }
 function rBvi(){
   const rng = $('f-bvi-range').value, cur = thisMonth();
@@ -2253,7 +2266,7 @@ async function elBillFileSave(){
   } catch(e){ btn.disabled = false; btn.textContent = 'Save'; toast('Upload failed: ' + e.message); }
 }
 function elHistoryMeralco(){
-  const ps = utilPeriods().filter(p => num(p.meralco_total) || num(p.bvi_share)).sort((a,b) => b.m.localeCompare(a.m));
+  const ps = utilPeriods().map(elWithBvi).filter(p => num(p.meralco_total) || num(p.bvi_share)).sort((a,b) => b.m.localeCompare(a.m));
   if (!ps.length) { $('el-hist').innerHTML = ''; return; }
   const f = v => peso(v).slice(1), ok = ps.filter(p => num(p.meralco_total) && p.bvi_share !== '' && p.bvi_share != null);
   const wk = ok.filter(p => num(p.meralco_kwh)), nk = wk.length, tk = wk.reduce((x,p) => x + num(p.meralco_kwh), 0), tbk = wk.reduce((x,p) => x + num(p.meralco_total), 0);
@@ -2268,7 +2281,7 @@ function elHistoryMeralco(){
         <tr style="background:var(--green-l)"><td><b>Meralco bill</b></td><td></td><td class="num"><b>${f(b)}</b></td><td class="num"><b>100%</b></td></tr>
         ${(() => { const d = r2(bd.reduce((x, r) => x + num(r[2]), 0) - b); return Math.abs(d) > 1 ? `<tr><td colspan="4" style="color:var(--red);font-size:12px">⚠ The lines add up to ${f(b + d)} — ${f(Math.abs(d))} ${d > 0 ? 'more' : 'less'} than the bill. Check the sheet.</td></tr>` : ''; })()}</table></td></tr>` : '';
       return `<tr${bd.length ? ` style="cursor:pointer" onclick="elToggleMonth('${p.m}')" title="Show breakdown"` : ''}><td>${bd.length ? `<span class="muted" style="display:inline-block;width:14px">${open ? '▾' : '▸'}</span>` : '<span style="display:inline-block;width:14px"></span>'}${fmtMonth(p.m)}</td><td class="num">${num(p.meralco_kwh) ? num(p.meralco_kwh).toLocaleString('en-PH') : '—'}</td><td class="num">${num(p.rate) ? num(p.rate).toFixed(2) : '—'}</td><td class="num">${b ? f(b) : '<span style="color:var(--red)">⚠ check amount</span>'}</td><td class="num">${b && hasV ? f(b - v) : '—'}</td>
-        <td class="num"><b>${!hasV ? '—' : v < 0 ? `<span style="color:var(--green-d)">−${f(-v)}</span><div class="muted" style="font-size:11px;font-weight:400">surplus</div>` : f(v)}</b>${num(p.bvi_incl) ? `<div class="muted" style="font-size:11px">incl. ${esc(p.bvi_incl_label || 'Bedoo')} ${f(num(p.bvi_incl))}</div>` : ''}</td><td class="num">${b && hasV ? (v / b * 100).toFixed(2) + '%' : ''}</td><td onclick="event.stopPropagation()">${p.bill_url ? `<a href="#" onclick="openProof('${esc(p.bill_url)}');return false">view</a>` + ` <a href="#" class="muted" style="font-size:11px" onclick="elBillFile('${p.m}');return false">change</a>` : proofThumb('', `elBillFile('${p.m}')`)}</td></tr>` + detail; }).join('')}
+        <td class="num"><b>${!hasV ? '—' : v < 0 ? `<span style="color:var(--green-d)">−${f(-v)}</span><div class="muted" style="font-size:11px;font-weight:400">surplus</div>` : f(v)}</b>${num(p.bvi_incl) ? `<div class="muted" style="font-size:11px">incl. ${esc(p.bvi_incl_label || 'Bedoo')} ${f(num(p.bvi_incl))}</div>` : ''}${(p.bvi_missing || []).length ? `<div style="font-size:11px;color:var(--amber)" title="${esc('No reading yet: ' + p.bvi_missing.join(', '))}">&nbsp;⚠ ${p.bvi_missing.length} no reading</div>` : ''}</td><td class="num">${b && hasV ? (v / b * 100).toFixed(2) + '%' : ''}</td><td onclick="event.stopPropagation()">${p.bill_url ? `<a href="#" onclick="openProof('${esc(p.bill_url)}');return false">view</a>` + ` <a href="#" class="muted" style="font-size:11px" onclick="elBillFile('${p.m}');return false">change</a>` : proofThumb('', `elBillFile('${p.m}')`)}</td></tr>` + detail; }).join('')}
     <tr style="background:var(--green-l)"><td><b>Total</b> <span class="muted">${ok.length} months</span></td><td class="num"><b>${tk.toLocaleString('en-PH')}</b></td><td class="num"><b>${tk ? (tbk / tk).toFixed(2) : ''}</b></td><td class="num"><b>${f(tb)}</b></td><td class="num"><b>${f(tb - tv)}</b></td><td class="num"><b>${f(tv)}</b>${ti ? `<div class="muted" style="font-size:11px">incl. Bedoo ${f(ti)}</div>` : ''}</td><td class="num"><b>${tb ? (tv / tb * 100).toFixed(2) + '%' : ''}</b></td><td></td></tr>
     <tr><td class="muted">Average / month</td><td class="num">${nk ? Math.round(tk / nk).toLocaleString('en-PH') : ''}</td><td></td><td class="num">${ok.length ? f(tb / ok.length) : ''}</td><td class="num">${ok.length ? f((tb - tv) / ok.length) : ''}</td><td class="num"><b>${ok.length ? f(tv / ok.length) : ''}</b></td><td></td><td></td></tr></table></div>`;
 }
