@@ -275,7 +275,8 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 #app table :is(th,b,strong):not(.soa-doc *){font-weight:700!important}
 #app table th:not(.soa-doc *){text-transform:none!important}
 #app td:not(.soa-doc *),#app th:not(.soa-doc *){white-space:nowrap!important;vertical-align:middle!important}
-#app td:not(.soa-doc *) :is(div,small,b,span,.muted):not(.row-actions):not(.name):not(.cellname):not(.muted):not(.soa-doc *):not(.bir):not(.bir *){display:inline!important;margin:0!important;white-space:nowrap!important}
+#app td:not(.soa-doc *) :is(div,small,b,span,.muted):not(.row-actions):not(.name):not(.cellname):not(.muted):not(.soa-doc *):not(.bir):not(.bir *):not(.phz):not(.phz *){display:inline!important;margin:0!important;white-space:nowrap!important}
+#app td .phz{white-space:normal!important}#app td .phz *{white-space:normal!important}
 #app td .muted{display:inline-block!important;max-width:460px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap!important;vertical-align:bottom;margin:0!important}
 #app td:not(.soa-doc *) :is(.muted,small):not(.soa-doc *){padding-left:8px}
 #app td .name,#app td .cellname{display:inline-block!important;max-width:280px!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;vertical-align:bottom}
@@ -2257,10 +2258,13 @@ function rMeralco(){
   if (pe.dataset.p !== per) { pe.dataset.p = per; elGrid = {}; }
   const rate = $('el-rate')?.dataset.p === per ? $('el-rate').value : (P.rate || utilPeriods().filter(p => p.m < per).sort((a,b)=>b.m.localeCompare(a.m))[0]?.rate || '');
   const f = (id, label, v, type='text', w='') => `<div class="fld"${w ? ` style="min-width:${w}"` : ''}><label>${label}</label><input id="${id}" data-p="${per}" type="${type}" ${type==='number'?'step="any"':''} value="${esc(v ?? '')}"></div>`;
-  $('el-head').innerHTML = f('el-bp','Billing period', P.billing_period, 'text', '210px') + f('el-rp',"Tenant's meter reading", P.reading_period, 'text', '210px')
+  const rng = (id, label, v) => { const [a, b] = perRange(v); return `<div class="fld" style="min-width:300px"><label>${label}</label><div style="display:flex;gap:6px;align-items:center"><input id="${id}-a" data-p="${per}" type="date" value="${a}"><span class="muted">to</span><input id="${id}-b" data-p="${per}" type="date" value="${b}"></div></div>`; };
+  if (elBillPer !== per) { elBillPer = per; elBillUrl = P.bill_url || ''; }
+  $('el-head').innerHTML = rng('el-bp', 'Billing period', P.billing_period) + rng('el-rp', "Tenant's meter reading", P.reading_period)
     + f('el-bd','Billing date', P.billing_date, 'date') + f('el-dd','Due date', P.due_date, 'date')
     + f('el-kwh',`${UTIL} actual ${UNIT()}`, P.meralco_kwh, 'number') + f('el-rate',`Rate per ${UNIT()}`, rate, 'number') + f('el-total',`${UTIL} total bill`, P.meralco_total, 'number')
-    + f('el-common','201 Brookland Bldg. (common areas)', P.common_amount, 'number', '230px');
+    + `<input id="el-common" type="hidden" value="${esc(P.common_amount ?? '')}">`
+    + `<div class="fld" style="flex-basis:100%;max-width:520px"><label>${UTIL} bill (photo or PDF)</label><div id="el-billz">${phZone('b', elBillUrl ? [elBillUrl] : [], true)}</div></div>`;
   $('el-rate').addEventListener('input', elUpdateAll);
   const ms = activeMeters();
   $('el-wrap').style.display = ''; $('el-sum').style.display = '';
@@ -2280,19 +2284,18 @@ function rMeralco(){
       : c.b ? `<button class="btn sm" onclick="elPay('${c.b.id}')">Mark paid</button>` : '<span class="muted">save first</span>';
     return `<tr><td style="white-space:nowrap">${esc(mt.unit)}</td><td><a href="#" style="color:var(--ink);text-decoration:none" onclick="openForm('Meters','${mt.id}');return false"><b>${esc(meterName(mt))}</b></a>${meterLabel(mt) ? ` <span class="muted">${esc(meterLabel(mt))}</span>` : ''}${c.b && c.b.needs_reading === 'Yes' ? '<div style="color:var(--amber);font-size:12px;font-weight:700">⚠ Needs actual reading</div>' : ''}</td>
       <td class="num"><input class="grid-in" data-m="${mt.id}" data-k="curr" value="${esc(c.curr)}" inputmode="decimal"></td>
-      <td id="el-ph-${mt.id}" style="min-width:190px">${elGridPhCell(mt.id)}</td>
+      <td id="el-ph-${mt.id}">${elGridPhCell(mt.id)}</td>
       <td class="num"><input class="grid-in" data-m="${mt.id}" data-k="prev" value="${esc(c.prev)}" inputmode="decimal" title="Filled from last month — change only if needed"></td>
       <td class="num" id="el-u-${mt.id}">${c.usage == null ? '' : c.usage.toLocaleString('en-PH',{minimumFractionDigits:1})}</td>
-      <td class="num"><input class="grid-in" style="width:84px" data-m="${mt.id}" data-k="amount_override" value="${esc(c.ov ?? '')}" placeholder="—" title="Only if the amount is fixed. Leave blank to compute usage × rate."></td>
+      <td class="num"><input class="grid-in" style="width:84px" data-m="${mt.id}" data-k="amount_override" value="${esc(c.ov ?? '')}" placeholder="₱ fixed" title="Only if the amount is fixed. Leave blank to compute usage × rate."></td>
       <td class="num"><b id="el-a-${mt.id}">${c.amount ? peso(c.amount).slice(1) : ''}</b></td>
       <td style="white-space:nowrap">${st}</td></tr>`;
   };
-  $('el-wrap').innerHTML = `<div style="padding:10px 12px"><button class="btn ghost sm" onclick="openForm('Meters')">+ Add meter</button> <span class="muted">click a tenant name to edit or remove a meter</span></div><table class="bill-tbl"><tr><th>Unit</th><th>Tenant</th><th class="num">Current</th><th>Submeter photo</th><th class="num">Previous</th><th class="num">Usage (${UNIT()})</th><th class="num" title="Only for fixed amounts">Fixed</th><th class="num">Amount due</th><th>Payment</th></tr>
+  $('el-wrap').innerHTML = `<div style="padding:10px 12px"><button class="btn ghost sm" onclick="openForm('Meters')">+ Add meter</button> <span class="muted">click a tenant name to edit or remove a meter</span></div><div style="overflow-x:auto"><table class="bill-tbl"><tr><th>Unit</th><th>Tenant</th><th class="num">Current</th><th>Submeter photo</th><th class="num">Previous</th><th class="num">Usage (${UNIT()})</th><th class="num" title="Only for a fixed amount — leave blank to compute usage × rate">Fixed amount</th><th class="num">Amount due</th><th>Payment</th></tr>
     ${tenantM.map(row).join('')}
     <tr style="background:var(--green-l)"><td colspan="7"><b>Total collectible</b></td><td class="num"><b id="el-tot">—</b></td><td></td></tr>
     ${bldgM.length ? `<tr><td colspan="9" class="muted" style="padding-top:14px"><b>Building (BVI)</b></td></tr>` + bldgM.map(row).join('') : ''}
-    <tr><td></td><td>201 Brookland Bldg. <span class="muted">common areas</span></td><td colspan="5"></td><td class="num" id="el-common-v">—</td><td></td></tr>
-    <tr style="background:#FFF8E1"><td colspan="7"><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td></td></tr></table>`;
+    <tr style="background:#FFF8E1"><td colspan="7"><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td></td></tr></table></div>`;
   $('el-wrap').querySelectorAll('.grid-in').forEach(el => el.addEventListener('input', e => { (elGrid[e.target.dataset.m] ||= {})[e.target.dataset.k] = e.target.value.trim(); elUpdateAll(); }));
   $('el-common').addEventListener('input', elUpdateAll);
   elUpdateAll();
@@ -2331,16 +2334,12 @@ function elView(per, rate, tenantM, bldgM){
   $('el-wrap').innerHTML = `<table class="el-view condensed"><tr><th>Tenant</th><th class="num">Amount due</th><th>Payment</th><th>Payment date</th><th>Paid to</th><th>Proof</th>${UTIL === 'Primewater' ? '' : '<th>Meter photo</th><th></th>'}</tr>${rowsSorted}
     <tr style="background:var(--green-l)"><td><b>Total collectible</b></td><td class="num"><b id="el-tot">—</b></td><td colspan="${xc}"></td></tr>
     ${UTIL === 'Primewater' ? '' : `<tr><td colspan="8" class="muted" style="padding-top:18px"><b>Building (BVI)</b></td></tr>${bl.replace(/<td colspan="4"><\/td>/g, '<td colspan="6"></td>')}
-    <tr><td>201 Brookland Bldg. <span class="muted">common areas</span></td><td class="num" id="el-common-v">—</td><td colspan="6"></td></tr>
     <tr style="background:#FFF8E1"><td><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td colspan="6"></td></tr>`}</table>`;
 }
 // ── Submeter photos (one or more per meter per month) ──
 // while entering readings: upload right away, saved together with the readings
 const elGridPh = mid => { const g = elGrid[mid]; if (g && g.photo_url != null) return String(g.photo_url).split(/\s+/).filter(Boolean); return elPhotos(elBill(mid, $('f-el-period').value)); };
-function elGridPhCell(mid){
-  const ph = elGridPh(mid);
-  return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:nowrap">${ph.map((u, i) => `<span style="position:relative;display:inline-block"><img class="thumb" src="${esc(u)}" alt="meter" onclick="openProof('${esc(u)}')"><a href="#" title="Remove" style="position:absolute;top:-6px;right:-6px;background:#fff;border:1px solid var(--line);border-radius:50%;width:16px;height:16px;line-height:14px;text-align:center;font-size:11px;text-decoration:none;color:var(--ink)" onclick="elGridPhDel('${mid}',${i});return false">×</a></span>`).join('')}${phZone('g:' + mid, ph.length)}</div>`;
-}
+function elGridPhCell(mid){ return phZone('g:' + mid, elGridPh(mid)); }
 async function elGridPhAdd(mid, files){
   files = [...files]; if (!files.length) return;
   const cell = $('el-ph-' + mid), urls = elGridPh(mid); cell.innerHTML = '<span class="muted" style="font-size:12px">Uploading…</span>';
@@ -2349,17 +2348,40 @@ async function elGridPhAdd(mid, files){
   cell.innerHTML = elGridPhCell(mid);
 }
 // drop / paste / click zone for meter photos: 'g:<meterId>' = reading grid, 'm' = photo modal
-let phActive = null;
-function phZone(key, small, big){
-  return `<div class="dropzone phz" data-phz="${key}" tabindex="0" style="display:inline-block;vertical-align:middle;padding:${big ? '18px 16px' : '6px 10px'};min-width:${big ? '100%' : '0'};box-sizing:border-box;cursor:pointer;text-align:center">
-    <input type="file" accept="image/*" multiple hidden><b style="font-size:12px">${small ? '+ add' : 'Drop, paste or click'}</b>${big ? '<span>Drag a photo here, press Ctrl/⌘+V to paste, or click to choose files</span>' : ''}</div>`;
+let phActive = null, elBillUrl = '', elBillPer = '';
+function phZone(key, urls, big){
+  urls = urls || [];
+  const one = u => isPdf(u) ? `<div style="display:inline-block;margin:0 6px 6px;vertical-align:top"><b>📄 PDF</b><span><a href="#" onclick="event.stopPropagation();openProof('${esc(u)}');return false" style="color:var(--green-d)">view</a> · <a href="#" data-phdel="${esc(u)}">remove</a></span></div>`
+    : `<div style="display:inline-block;margin:0 4px 4px;vertical-align:top"><img src="${esc(u)}" alt="" style="display:block;max-height:${big ? 160 : 54}px;max-width:${big ? '100%' : '70px'};margin:0 auto 2px;border-radius:6px" onclick="event.stopPropagation();openProof('${esc(u)}')"><span style="display:block;font-size:11px"><a href="#" data-phdel="${esc(u)}">remove</a></span></div>`;
+  return `<div class="dropzone phz${urls.length ? ' has' : ''}" data-phz="${key}" tabindex="0" style="${big ? '' : 'padding:6px 8px;width:160px;box-sizing:border-box;white-space:normal'}">
+    <input type="file" accept="image/*${key === 'b' ? ',application/pdf' : ''}" ${key === 'b' ? '' : 'multiple'} hidden>
+    ${urls.length ? `<div>${urls.map(one).join('')}</div>` : ''}
+    <b style="display:block;${big ? '' : 'font-size:12px'}">${urls.length ? (key === 'b' ? 'Drop, paste or click to replace' : '+ add more') : 'Drop, paste or click'}</b>${big || !urls.length ? `<span style="display:block">${big ? 'Drag a photo here, press Ctrl/⌘+V to paste, or click to choose a file' : 'submeter photo'}</span>` : ''}</div>`;
+}
+function perRange(v){   // "11 Oct 2026 to 10 Nov 2026" / "Oct 11, 2026 – Nov 10, 2026" → ['2026-10-11','2026-11-10']
+  const M = 'janfebmaraprmayjunjulaugsepoctnovdec', iso = (d, m, y) => `${y}-${String(M.indexOf(m.slice(0, 3).toLowerCase()) / 3 + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const out = []; String(v || '').replace(/(\d{1,2}) ([A-Za-z]{3})[a-z]* (\d{4})|([A-Za-z]{3})[a-z]* (\d{1,2}),? (\d{4})/g, (_, d1, m1, y1, m2, d2, y2) => { out.push(d1 ? iso(d1, m1, y1) : iso(d2, m2, y2)); return _; });
+  return [out[0] || '', out[1] || ''];
+}
+const perText = (a, b) => { const f = x => x ? fmtDate(x).replace(/^(\w{3}) (\d+), (\d{4})$/, '$2 $1 $3') : ''; return a && b ? `${f(a)} to ${f(b)}` : f(a || b); };
+async function elBillAdd(files){
+  const z = $('el-billz'); z.innerHTML = '<div class="dropzone"><b>Uploading…</b></div>';
+  try { elBillUrl = await uploadProof(files[0]); } catch(e){ toast(e.message); }
+  z.innerHTML = phZone('b', elBillUrl ? [elBillUrl] : [], true);
 }
 function phFiles(key, files){
-  files = [...files].filter(f => /^image\//.test(f.type)); if (!files.length) return toast('Use an image');
-  files = files.map(f => f.name && f.name !== 'image.png' ? f : new File([f], `meter-${today()}.png`, { type: f.type }));
-  if (key === 'm') elPhAdd(files); else elGridPhAdd(key.slice(2), files);
+  files = [...files].filter(f => /^image\//.test(f.type) || (key === 'b' && f.type === 'application/pdf')); if (!files.length) return toast(key === 'b' ? 'Use an image or a PDF' : 'Use an image');
+  files = files.map(f => f.name && f.name !== 'image.png' ? f : new File([f], `${key === 'b' ? 'bill' : 'meter'}-${today()}.png`, { type: f.type }));
+  if (key === 'm') elPhAdd(files); else if (key === 'b') elBillAdd(files); else elGridPhAdd(key.slice(2), files);
 }
-document.addEventListener('click', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (!z || e.target.tagName === 'INPUT') return; phActive = z.dataset.phz; z.querySelector('input[type=file]').click(); });
+document.addEventListener('click', e => {
+  const del = e.target.closest && e.target.closest('[data-phdel]');
+  if (del) { e.preventDefault(); e.stopPropagation(); const z = del.closest('[data-phz]'), k = z.dataset.phz, u = del.dataset.phdel;
+    if (k === 'm') { elPh.urls = elPh.urls.filter(x => x !== u); elPhRender(); }
+    else if (k === 'b') { elBillUrl = ''; $('el-billz').innerHTML = phZone('b', [], true); }
+    else { const mid = k.slice(2), urls = elGridPh(mid).filter(x => x !== u); (elGrid[mid] ||= {}).photo_url = urls.join('\n'); $('el-ph-' + mid).innerHTML = elGridPhCell(mid); }
+    return; }
+  const z = e.target.closest && e.target.closest('[data-phz]'); if (!z || e.target.tagName === 'INPUT' || e.target.tagName === 'IMG' || e.target.tagName === 'A') return; phActive = z.dataset.phz; z.querySelector('input[type=file]').click(); });
 document.addEventListener('change', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z && e.target.files) { phFiles(z.dataset.phz, e.target.files); e.target.value = ''; } });
 document.addEventListener('mouseover', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z) phActive = z.dataset.phz; });
 document.addEventListener('focusin', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z) phActive = z.dataset.phz; });
@@ -2388,9 +2410,7 @@ function elPhotoForm(id){
   $('ovl').classList.add('on');
 }
 function elPhRender(){
-  $('m-body').innerHTML = `<div class="muted" style="margin-bottom:8px">Photo of the submeter showing the current reading. Shows on the ${UTIL} invoice.</div>
-    <div style="display:flex;gap:10px;flex-wrap:wrap">${elPh.urls.map((u, i) => `<div style="position:relative"><img src="${esc(u)}" style="height:150px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in" onclick="openProof('${esc(u)}')"><button class="btn sm ghost" style="position:absolute;top:4px;right:4px;background:#fff" title="Remove" onclick="elPh.urls.splice(${i},1);elPhRender()">×</button></div>`).join('') || '<span class="muted">No photo yet.</span>'}</div>
-    <div style="margin-top:12px">${phZone('m', 0, true)} <span id="elph-st" class="muted" style="font-size:12px"></span></div>`;
+  $('m-body').innerHTML = `<div class="muted" style="margin-bottom:8px">Photo of the submeter showing the current reading. Shows on the ${UTIL} invoice.</div>${phZone('m', elPh.urls, true)}<div id="elph-st" class="muted" style="font-size:12px;margin-top:6px"></div>`;
 }
 async function elPhAdd(files){
   files = [...files]; if (!files.length) return;
@@ -2498,7 +2518,7 @@ function elUpdateAll(){
 }
 async function saveElec(){
   const per = $('f-el-period').value, rate = $('el-rate').value, btn = $('btn-el-save');
-  const head = { ...(DB.ElecPeriods.find(p => p.id === perId(per)) || {}), id: perId(per), billing_period: $('el-bp').value.trim(), reading_period: $('el-rp').value.trim(), billing_date: $('el-bd').value, due_date: $('el-dd').value, meralco_kwh: $('el-kwh').value, rate, meralco_total: $('el-total').value, common_amount: $('el-common').value };
+  const head = { ...(DB.ElecPeriods.find(p => p.id === perId(per)) || {}), id: perId(per), billing_period: perText($('el-bp-a').value, $('el-bp-b').value), reading_period: perText($('el-rp-a').value, $('el-rp-b').value), bill_url: elBillUrl, billing_date: $('el-bd').value, due_date: $('el-dd').value, meralco_kwh: $('el-kwh').value, rate, meralco_total: $('el-total').value, common_amount: $('el-common').value };
   const rows = activeMeters().map(mt => {
     const c = elCalc(mt, per, rate);
     const ph = (elGrid[mt.id] || {}).photo_url;
