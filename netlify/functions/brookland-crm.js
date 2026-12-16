@@ -96,7 +96,14 @@ const colLetter = n => { let s = ''; n++; while (n) { const m = (n - 1) % 26; s 
 
 // Upsert by id: existing ids are overwritten in place, new rows appended in one call.
 async function saveRows(api, tab, rows) {
-  const head = (await api(`/values/${encodeURIComponent(tab + '!1:1')}`)).values?.[0] || SCHEMA[tab];
+  let head = (await api(`/values/${encodeURIComponent(`'${tab}'!1:1`)}`)).values?.[0] || SCHEMA[tab];
+  // a new column (e.g. photo_url) that the sheet doesn't have yet: add it to the header first, or the value is silently dropped
+  const add = (SCHEMA[tab] || []).filter(c => !head.includes(c) && rows.some(r => r[c] != null && r[c] !== ''));
+  if (add.length) {
+    head = [...head, ...add];
+    try { await api(`/values/${encodeURIComponent(`'${tab}'!A1`)}?valueInputOption=RAW`, 'PUT', { values: [head] }); }
+    catch (e) { throw new Error(`Can't add column ${add.join(', ')} to the ${tab} tab (${e.message}). Add it at the end of row 1 in the sheet, or make the service account an Editor.`); }
+  }
   const ids = ((await api(`/values/${encodeURIComponent(`'${tab}'!A:A`)}`)).values || []).map(r => r[0]);
   const now = new Date().toISOString();
   const updates = [], appends = [], out = [];
