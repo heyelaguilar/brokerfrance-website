@@ -2456,7 +2456,7 @@ function elInvHTML(D){
     <div style="text-align:right">Total Bill<div style="font-weight:700">${D.P.meralco_total ? n2(D.P.meralco_total) : '—'}</div></div></div>
   <div style="background:#E6F0DE;margin-top:14px;padding:6px 6px 10px">
     <b style="font-size:16px">Payment Details</b>
-    <div style="display:grid;grid-template-columns:1fr 1fr;line-height:1.6;margin-top:2px"><div>SECURITY BANK<br>BROOKLAND VENTURES, INC.<br>0000054207660</div><div>GCASH<br>MAY FRANCIA R. GONZALES<br>09778290053</div></div>
+    <div style="line-height:1.6;margin-top:2px">SECURITY BANK<br>BROOKLAND VENTURES, INC.<br>0000054207660</div>
     <div style="font-style:italic;font-size:13px;margin-top:10px">*If you already paid kindly send a proof of payment to viber 09778290053 or brooklanddevcorp@gmail.com</div></div>
   ${imgs.length ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(3, imgs.length)},1fr);gap:10px;margin-top:14px">${imgs.map(u => `<img src="${esc(u)}" crossorigin="anonymous" style="width:100%;max-height:${imgs.length > 3 ? 300 : 420}px;object-fit:contain">`).join('')}</div>` : ''}
   </div>`;
