@@ -93,7 +93,11 @@ async function ensureTabs(api) {
     const want = [...have, ...SCHEMA[TABS[i]].filter(c => !have.includes(c))];
     if (want.length !== have.length) data.push({ range: `'${TABS[i]}'!A1`, values: [want] });
   });
-  if (data.length) await api('/values:batchUpdate', 'POST', { valueInputOption: 'RAW', data });
+  // adding new header columns needs edit rights on row 1; if that is refused (protected row / view-only), keep loading
+  if (data.length) {
+    try { await api('/values:batchUpdate', 'POST', { valueInputOption: 'RAW', data }); }
+    catch (e) { console.warn('header update skipped:', data.map(d => d.range).join(', '), e.message); }
+  }
   return existing;
 }
 
