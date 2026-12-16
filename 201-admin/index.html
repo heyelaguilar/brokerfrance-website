@@ -1774,7 +1774,20 @@ const soaHold = t => t.soa_status === 'Hold';
 const floorRank = f => { const m = /(\d+)/.exec(String(f || '')); return /ground/i.test(f || '') ? 1 : m ? +m[1] : 99; };
 const unitRank = t => { const m = /(\d+)/.exec(String(t.unit || '')); return m ? +m[1] : floorRank(t.floor) * 100 + 99; };
 const soaList = () => activeTenants().slice().sort((a, b) => unitRank(a) - unitRank(b) || floorRank(a.floor) - floorRank(b.floor) || String(a.tenant_name).localeCompare(b.tenant_name));   // by floor / unit
-const perOf = (t, P) => num(t.due_day) === 1 ? nextMonthOf(P) : P;   // in the Nov batch, tenants due on the 1st get their Dec SOA (due Dec 1)   // every tenant; rent or CUSA covered by PDC is not billed on the SOA
+const perNext = (t, P) => num(t.due_day) === 1 ? nextMonthOf(P) : P;
+// Squeeze Spot: while the Dec 1 SOA is unpaid, the December batch shows only that (past due + penalty). The Jan 1 bill is added from the SOA window.
+const soaHoldOff = () => { try { return JSON.parse(S.soa_hold_off || '[]'); } catch(e){ return []; } };
+function soaHeld(t, per){   // → the unpaid previous SOA shown in place of `per`, or null
+  if (per !== '2027-01' || !/squeeze/i.test([t.tenant_name, t.trade_name].join(' ')) || soaHoldOff().includes(t.id + ':' + per)) return null;
+  const pb = DB.Bills.find(b => b.tenant_id === t.id && b.period === monthsBack(per, 1));
+  return pb && soaRows(pb).total > 0.004 ? pb : null;
+}
+async function soaHoldSet(tid, per, add){
+  const a = new Set(soaHoldOff()); add ? a.add(tid + ':' + per) : a.delete(tid + ':' + per);
+  try { await save('Settings', { id: 'soa_hold_off', value: JSON.stringify([...a]) }); S.soa_hold_off = JSON.stringify([...a]);
+    closeForm(); rBilling(); await generateSOA(tid, null); toast(add ? `${fmtMonth(per)} bill added` : `${fmtMonth(per)} bill removed`); } catch(e){ toast('Save failed: ' + e.message); }
+}
+const perOf = (t, P) => { const n = perNext(t, P), h = n !== P && soaHeld(t, n); return h ? h.period : n; };   // in the Nov batch, tenants due on the 1st get their Dec SOA (due Dec 1)   // every tenant; rent or CUSA covered by PDC is not billed on the SOA
 const SOA_UTIL_FROM = () => S.soa_util_from || '2026-10';
 // unpaid utilities for tenant t up to month m, split into this month and earlier
 const monthsBack = (m, k) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo - 1 - k, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
@@ -3450,8 +3463,8 @@ async function ensurePrevBills(P){
   const pm = monthsBack(P, 1);
   if (pm < '2026-11' || prevBillsDone.has(P)) return false;
   prevBillsDone.add(P);
-  const rows = soaList().filter(t => !DB.Bills.some(b => b.tenant_id === t.id && b.period === monthsBack(perOf(t, P), 1))).map(t => {
-    const pm = monthsBack(perOf(t, P), 1), c = computeBill(t, pm, {});
+  const rows = soaList().filter(t => !DB.Bills.some(b => b.tenant_id === t.id && b.period === monthsBack(perNext(t, P), 1))).map(t => {
+    const pm = monthsBack(perNext(t, P), 1), c = computeBill(t, pm, {});
     return { tenant_id: t.id, period: pm, bill_date: dayOf(pm, 1), due_date: num(t.due_day) ? dayOf(pm, t.due_day) : dayOf(pm, set('due_day')),
       rent: c.rent, rent_vat: c.rent_vat, cusa: c.cusa, water_amt: 0, elec_amt: 0, waste: 0, other_amt: 0, penalty: c.penalty, ewt: c.ewt, total: c.total,
       util_thru: utilThruDefault(pm, t), status: 'Draft', notes: 'Added automatically so payments land on the right month' };
@@ -3497,7 +3510,9 @@ function rBilling(){
     const rentLeft = bucket.rent, cusaLeft = bucket.cusa, openLeft = bucket.open;
     let pd = r2(openLeft + pastU), due = r2(openLeft + rentLeft + cusaLeft + u.pastTotal + u.curTotal + num(c.other_amt) + num(c.penalty) - left);
     if (pdSheetOn()) { const kept = pdKeepsUtil(t), sp = r2(pdSheetTotal(t.id) + allU.filter(r => (r[4] || '') < cut && r[1] > 0 && kept(r[3])).reduce((x, r) => x + r[1], 0)); due = r2(due - pd + sp); pd = sp; }   // past due from the sheet
-    let rentShow = rentLeft, cusaShow = cusaLeft;
+    let rentShow = rentLeft, cusaShow = cusaLeft, held = null;
+    if (Pt === P0 && soaHeld(t, perNext(t, P0))) { const pb = DB.Bills.find(x => x.tenant_id === t.id && x.period === P), R = soaRows(pb), pen = r2(R.rows.filter(r => /^PENALTY/i.test(r[0])).reduce((x, r) => x + r[1], 0)); due = R.total; pd = r2(due - pen); held = { pen }; }
+    const none = '<span class="muted">—</span>';
     { const b0 = { ...(DB.Bills.find(x => x.tenant_id === t.id && x.period === P) || { bill_date: $('r-bill-date').value, due_date: dayOf(P, 1) }), ...c, tenant_id: t.id, period: P };
       if (soaCarry(t, b0)) { const R = soaRows(b0), of = re => r2(R.rows.filter(r => re.test(r[0])).reduce((x, r) => x + r[1], 0)); pd = of(/^PAST DUE/i); rentShow = of(/^RENT/i); cusaShow = of(/^CUSA/i); due = R.total; } }   // same figures as the SOA
     tot += due;
@@ -3505,12 +3520,12 @@ function rBilling(){
     const b = DB.Bills.find(x => x.tenant_id === t.id && x.period === P);
     return divider + `<tr class="click" title="Open SOA" onclick="generateSOA('${t.id}', null)">
       <td title="${esc([t.tenant_name || t.trade_name, t.trade_name && t.trade_name !== t.tenant_name ? t.trade_name : '', t.floor, t.unit].filter(Boolean).join(' · '))}"><span class="cellname"><b>${esc(t.tenant_name || t.trade_name)}</b><span class="muted">${esc([t.trade_name && t.trade_name !== t.tenant_name ? t.trade_name : '', t.unit].filter(Boolean).join(' · '))}</span></span></td>
-      <td class="num">${pd ? `<b style="color:var(--red)">${peso(pd).slice(1)}</b>` : '<span class="muted">—</span>'}</td>
-      <td class="num">${!c.rent && t.rent_payment === 'PDC' ? '<span class="muted">PDC</span>' : pv(c.rent + c.rent_vat, rentShow)}</td>
-      <td class="num">${!c.cusa && (t.cusa_payment === 'PDC' || t.cusa_payment === 'Combined with rent') ? '<span class="muted">PDC</span>' : pv(c.cusa, cusaShow)}</td>
-      <td class="num">${f(kind('Meralco'))}</td>
-      <td class="num">${f(kind('Primewater'))}</td>
-      <td class="num">${f(kind('Waste'))}</td>
+      <td class="num">${pd ? `<b style="color:var(--red)">${peso(pd).slice(1)}</b>${held && held.pen ? `<span class="muted" style="white-space:nowrap" title="Penalty"> + ${peso(held.pen).slice(1)} penalty</span>` : ''}` : '<span class="muted">—</span>'}</td>
+      <td class="num">${held ? none : !c.rent && t.rent_payment === 'PDC' ? '<span class="muted">PDC</span>' : pv(c.rent + c.rent_vat, rentShow)}</td>
+      <td class="num">${held ? none : !c.cusa && (t.cusa_payment === 'PDC' || t.cusa_payment === 'Combined with rent') ? '<span class="muted">PDC</span>' : pv(c.cusa, cusaShow)}</td>
+      <td class="num">${held ? none : f(kind('Meralco'))}</td>
+      <td class="num">${held ? none : f(kind('Primewater'))}</td>
+      <td class="num">${held ? none : f(kind('Waste'))}</td>
       <td class="num"><b id="tot-${t.id}">${due > 0 ? peso(due) : due < 0 ? `<span style="color:var(--green-d)">${peso(-due)} credit</span>` : '<span style="color:var(--green-d)">Paid</span>'}</b></td>
       <td class="st" onclick="event.stopPropagation()" style="text-align:center"><input type="checkbox" class="sent-ck" title="${b && b.sent_at ? 'Sent ' + fmtDate(b.sent_at) : 'Not sent yet'}" ${b && b.sent_at ? 'checked' : ''} onchange="soaToggleSent('${t.id}', this)"></td>
       <td onclick="event.stopPropagation()"><div class="row-actions">${due > 0.004 ? `<button class="btn sm ghost" onclick="soaRowPay('${t.id}', this)">Record payment</button>` : ''}</div></td></tr>`; }
@@ -3566,7 +3581,7 @@ async function saveBills(silent, only){
   const rows = soaList().filter(t => !only || t.id === only).map(t => {
     const Pt = perOf(t, P), c = computeBill(t, Pt, inputsFor(t.id)), g = grid[t.id] || {};
     const b = DB.Bills.find(x => x.tenant_id === t.id && x.period === Pt);
-    const tDue = Pt !== P ? dayOf(Pt, 1) : dd;   // the due date set on the SOA page; tenants due on the 1st are due on the 1st
+    const tDue = due1(t) ? dayOf(Pt, 1) : dd;   // the due date set on the SOA page; tenants due on the 1st are due on the 1st
     const row = { ...(b||{}), tenant_id:t.id, period:Pt, bill_date:bd, due_date:tDue,
       rent:c.rent, rent_vat:c.rent_vat, cusa:c.cusa,
       water_prev:g.water_prev??'', water_curr:g.water_curr??'', water_rate:c.water_rate, water_amt:c.water_amt,
@@ -3709,6 +3724,10 @@ function soaRows(bill, noSheetPD){
   const late = penLate(t, bill.due_date);
   rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) && !(num(t.penalty_grace) && /^PAST DUE/i.test(String(r[0])))) r.od = true; else if (num(t.penalty_grace)) r.od = false; });   // with grace days: one penalty per SOA, on its own due date, so carried-over items are not charged twice
   const penRows = rows.filter(r => /^PENALTY\b/i.test(String(r[0]))); if (penRows.length) rows.push(...penRows.map(r => rows.splice(rows.indexOf(r), 1)[0]));   // penalty goes last
+  if (late && num(t.penalty_grace)) {   // the whole SOA is overdue: every line reads as past due
+    rows.forEach(r => { if (r[1] > 0 && !/^(PENALTY|PAST DUE)\b/i.test(String(r[0]))) r[0] = 'PAST DUE: ' + r[0]; });
+    const pen = scope.has('PENALTY'); scope.clear(); if (rows.some(r => /^PAST DUE/i.test(r[0]))) scope.add('PAST DUE'); if (pen) scope.add('PENALTY');
+  }
   const total = r2(rows.reduce((x, r) => x + r[1], 0));
   rows.forEach(r => { if (r.pay && r[1] > 0) r.pay.amount = r[1]; r[0] = String(r[0]).replace(/\s*[–—]\s*/g, ' ').replace(/\s*·\s*/g, ', ').replace(/\s+/g, ' ').trim(); });
   const sc = [...scope], scopeTxt = sc.length > 1 ? sc.slice(0, -1).join(', ') + ' & ' + sc[sc.length - 1] : sc.join('');
@@ -3811,8 +3830,10 @@ function openSOA(billId){
   const ed = soaEdits[b.id];
   $('m-body').innerHTML = `${ed ? `<div class="muted" style="margin-bottom:6px"><b style="color:var(--amber,#b45309)">Edited</b> — PDF, JPG, Copy image and Print use your edits. Not saved to the sheet. <a href="#" onclick="event.preventDefault();delete soaEdits['${b.id}'];openSOA('${b.id}')">Undo edits</a></div>` : ''}<div class="soa-wrap"><div class="soa" style="max-width:760px;padding:0">${soaHTML(b)}</div></div><div class="muted">To: <b>${esc(t?.email || 'no email on file')}</b>${t?.cc_email?' · CC: '+esc(t.cc_email):''}${set('soa_cc')?' · CC: '+esc(set('soa_cc')):''}</div>`;
   const penB = b.kind ? 0 : penaltyBase(b);
+  const nx = b.kind ? '' : nextMonthOf(b.period), q = (per, add, l) => `<button class="btn ghost" onclick="soaHoldSet('${t.id}','${per}',${add})">${l}</button>`;
+  const holdBtn = b.kind || !$('f-bill-period').value || perNext(t, $('f-bill-period').value) === b.period && !soaHoldOff().includes(t.id + ':' + b.period) ? '' : $('f-bill-period').value === b.period && soaHeld(t, nx) ? q(nx, true, `Add ${fmtMonth(nx)} bill`) : soaHoldOff().includes(t.id + ':' + b.period) ? q(b.period, false, `Remove ${fmtMonth(b.period)} bill`) : '';
   const penBox = !b.kind ? `<label class="inl" title="Optional. Blank or 0 = no penalty. Computed on every unpaid line that is past its due date." style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink3);margin-right:6px;white-space:nowrap">Penalty % <span style="font-weight:400">(unpaid past due ${peso(penB)})</span><input id="soa-pen" type="number" min="0" step="0.01" value="${num(b.penalty_pct) || ''}" placeholder="none" style="width:70px" onchange="soaSetPenalty('${b.id}', this)"></label>` : '';
-  $('m-foot').innerHTML = `<div class="left">${b.kind ? '' : penBox}<button class="btn ghost" onclick="soaEditForm('${b.id}')">Edit</button><button class="btn ghost" onclick="downloadSOA('${b.id}')">PDF</button><button class="btn ghost" onclick="soaJPG('${b.id}', this)">JPG</button><button class="btn ghost" onclick="soaCopy('${b.id}', this)">Copy image</button><button class="btn ghost" onclick="printSOA('${b.id}')">Print</button></div><button class="btn ghost" onclick="closeForm()">Close</button><button class="btn ghost" onclick="soaPayForm('${b.id}')">Record payment</button><button class="btn" onclick="sendSOA('${b.id}',this)" ${t?.email?'':'disabled'}>Email to tenant</button>`;
+  $('m-foot').innerHTML = `<div class="left">${b.kind ? '' : penBox}${holdBtn}<button class="btn ghost" onclick="soaEditForm('${b.id}')">Edit</button><button class="btn ghost" onclick="downloadSOA('${b.id}')">PDF</button><button class="btn ghost" onclick="soaJPG('${b.id}', this)">JPG</button><button class="btn ghost" onclick="soaCopy('${b.id}', this)">Copy image</button><button class="btn ghost" onclick="printSOA('${b.id}')">Print</button></div><button class="btn ghost" onclick="closeForm()">Close</button><button class="btn ghost" onclick="soaPayForm('${b.id}')">Record payment</button><button class="btn" onclick="sendSOA('${b.id}',this)" ${t?.email?'':'disabled'}>Email to tenant</button>`;
   $('ovl').classList.add('on');
 }
 
