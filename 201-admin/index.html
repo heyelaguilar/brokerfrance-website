@@ -1758,6 +1758,15 @@ const utilThruDefault = (P, t) => due1(t) ? monthsBack(P, 1) : P;
 const pastCutOf = (P, t) => monthsBack(P, due1(t) ? 2 : 1);
 const soaMeralcoIds = () => { try { return JSON.parse(S.soa_meralco_ids || '[]'); } catch(e){ return []; } };
 async function toggleSoaMeralco(tid, on){ const ids = new Set(soaMeralcoIds()); on ? ids.add(tid) : ids.delete(tid); S.soa_meralco_ids = JSON.stringify([...ids]); try { await save('Settings', { id: 'soa_meralco_ids', value: S.soa_meralco_ids }); } catch(e){ toast(e.message); } rBilling(); }
+// "MERALCO DRINKS (NOV 24, 2026, READING OCT 11 TO NOV 24)": the same line on the SOA and on the acknowledgement receipt
+const utilDue = (u, per) => { const PP = DB.ElecPeriods.find(p => p.id === (u === 'Primewater' ? 'PW-' : '') + per) || {}, dd = PP.due_date ? new Date(String(PP.due_date).slice(0, 10) + 'T00:00:00') : null;
+  return dd && !isNaN(dd) ? `${dd.toLocaleString('en-US', { month: 'short' }).toUpperCase()} ${dd.getDate()}, ${dd.getFullYear()}` : fmtMonth(per).replace(/^(\w{3})\w*/, '$1').toUpperCase(); };
+function utilDesc(mt, b){
+  const u = utilOf(mt) === 'Primewater' ? 'Primewater' : 'Meralco', PP = DB.ElecPeriods.find(p => p.id === (u === 'Primewater' ? 'PW-' : '') + b.period) || {};
+  const rp = String(PP.reading_period || '').match(/(\d{1,2})\s+(\w{3})\w*\s+\d{4}\s+to\s+(\d{1,2})\s+(\w{3})\w*\s+(\d{4})/i);
+  const reading = rp ? `, READING ${rp[2].toUpperCase()} ${rp[1]} TO ${rp[4].toUpperCase()} ${rp[3]}` : '';
+  return `${u.toUpperCase()}${meterLabel(mt) ? ' ' + meterLabel(mt).toUpperCase() : ''} (${utilDue(u, b.period)}${reading})`;
+}
 function soaUtil(t, m, thru, withMeralco){
   const same = /^y/i.test(t.util_same_month || '');   // e.g. Andrei's: Nov Meralco goes on the Nov SOA only
   const M = same ? m : (thru || utilThruDefault(m, t)), ME = same ? m : withMeralco ? monthsBack(m, 1) : M;   // Meralco can run a month later when asked
@@ -1772,13 +1781,7 @@ function soaUtil(t, m, thru, withMeralco){
       const a = num(b.amount_override || b.amount); if (!a) return;
       const use = b.curr !== '' && b.curr != null && b.prev !== '' && b.prev != null && !num(b.amount_override) ? ` (${kwh(b.prev)} → ${kwh(b.curr)} = ${kwh(num(b.curr) - num(b.prev))} ${unit} × ${peso(num(b.rate))})` : '';
       const lbl = `${name}${meterLabel(mt) ? ' · ' + meterLabel(mt) : ''} — ${fmtMonth(b.period)}${use}`;
-      const mon = fmtMonth(b.period).replace(/^(\w{3})\w*/, '$1').toUpperCase();
-      const PP = DB.ElecPeriods.find(p => p.id === (u === 'Primewater' ? 'PW-' : '') + b.period) || {};
-      const rp = String(PP.reading_period || '').match(/(\d{1,2})\s+(\w{3})\w*\s+\d{4}\s+to\s+(\d{1,2})\s+(\w{3})\w*\s+(\d{4})/i);
-      const reading = rp ? `, READING ${rp[2].toUpperCase()} ${rp[1]} TO ${rp[4].toUpperCase()} ${rp[3]}` : '';
-      const dd = PP.due_date ? new Date(String(PP.due_date).slice(0, 10) + 'T00:00:00') : null;
-      const due = dd && !isNaN(dd) ? `${dd.toLocaleString('en-US', { month: 'short' }).toUpperCase()} ${dd.getDate()}, ${dd.getFullYear()}` : mon;
-      const short = `${name.toUpperCase()}${meterLabel(mt) ? ' ' + meterLabel(mt).toUpperCase() : ''} (${due}${reading})`;
+      const mon = fmtMonth(b.period).replace(/^(\w{3})\w*/, '$1').toUpperCase(), short = utilDesc(mt, b);
       (b.period === upto ? cur : past).push([lbl, a, name, short, b.period, { type: 'elec', id: b.id }]);
       if (num(b.paid_amount) && b.status !== 'Paid') {   // part already paid → show it as a less line
         const pd = num(b.paid_amount), on = b.paid_date ? dmy(b.paid_date).toUpperCase() : '';
@@ -2532,9 +2535,11 @@ function elInvoice(ids){
   const bs = D.lines.map(y => y.c.b).filter(b => b && num(b.amount_override || b.amount)), open = bs.find(b => b.status !== 'Paid'), pd = bs.find(b => b.status === 'Paid'), part = r2(bs.filter(b => b.status !== 'Paid').reduce((x, b) => x + num(b.paid_amount), 0));
   const status = !bs.length ? '' : !open ? `<b style="color:var(--green-d)">Paid${pd.paid_date ? ' ' + dmy(pd.paid_date) : ''}</b>${pd.paid_to ? ' to ' + esc(pd.paid_to) : ''}${pd.proof_url ? ` · <a href="#" onclick="openProof('${esc(pd.proof_url)}');return false">proof</a>` : ''}`
     : `<b style="color:var(--red)">${pd || part ? 'Partly paid' : 'Not yet paid'}</b>${part ? ` (${peso(part)} received)` : ''}`;
+  const ars = [...new Set(bs.filter(b => b.status === 'Paid' || num(b.paid_amount)).flatMap(elRcpts).map(p => p.or_no))];
+  const rc = ars.map(k => `<button class="btn" onclick="openAR('${esc(k)}')">Receipt ${esc(k)}</button>`).join('') + (elNoRcpt(bs).length ? `<button class="btn" onclick="elReceipt(this)">Acknowledgement receipt</button>` : '');
   const miss = D.lines.filter(y => !elPhotos(y.c.b).length).map(y => meterLabel(y.mt) || y.mt.unit);
   $('m-body').innerHTML = `${miss.length || !D.bill ? `<div class="muted" style="margin-bottom:6px">${miss.length ? `<b style="color:var(--amber)">No meter photo:</b> ${esc(miss.join(', '))}. ` : ''}${!D.bill ? `<b style="color:var(--amber)">No ${UTIL} bill uploaded</b> for ${fmtMonth(D.per)} (add it in the history table below).` : ''}</div>` : ''}<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:700;color:var(--ink3)">Viber name <input id="elinv-viber" value="${esc(elInvViber(D))}" placeholder="e.g. Doc @Maxie" style="width:220px" onchange="elInvViberSave(this.value)"><span style="margin-left:auto;font-weight:400">${status}</span></label><div class="soa-wrap" style="overflow:auto"><div style="width:794px;margin:0 auto;box-shadow:0 1px 6px rgba(0,0,0,.15)">${elInvHTML(D)}</div></div>`;
-  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="elInvSave('pdf',this)">PDF</button><button class="btn ghost" onclick="elInvSave('jpg',this)">JPG</button><button class="btn ghost" onclick="elInvSave('copy',this)">Copy image</button><button class="btn ghost" onclick="elInvCopyText('email')">Copy email text</button><button class="btn ghost" onclick="elInvCopyText('viber')">Copy Viber text</button></div><button class="btn ghost" onclick="closeForm()">Close</button>${open ? `<button class="btn" onclick="elPay('${open.id}')">Mark paid</button>` : pd ? `<button class="btn ghost" onclick="elPay('${pd.id}')">Edit payment</button>` : ''}`;
+  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="elInvSave('pdf',this)">PDF</button><button class="btn ghost" onclick="elInvSave('jpg',this)">JPG</button><button class="btn ghost" onclick="elInvSave('copy',this)">Copy image</button><button class="btn ghost" onclick="elInvCopyText('email')">Copy email text</button><button class="btn ghost" onclick="elInvCopyText('viber')">Copy Viber text</button></div><button class="btn ghost" onclick="closeForm()">Close</button>${open ? `<button class="btn" onclick="elPay('${open.id}')">Mark paid</button>` : pd ? `<button class="btn ghost" onclick="elPay('${pd.id}')">Edit payment</button>` : ''}${UTIL === 'Meralco' ? rc : ''}`;
   $('ovl').classList.add('on');
 }
 // Ready-to-paste messages that go with the invoice (email body, Viber). The Viber name is remembered per tenant in Settings.
@@ -2651,21 +2656,46 @@ function elSiblings(b){
   const same = m => mt.tenant_id ? m.tenant_id === mt.tenant_id : (m.payer && m.payer === mt.payer);
   return DB.ElecBills.filter(x => x.period === b.period && x.id !== b.id && x.status !== 'Paid' && same(byId('Meters', x.meter_id) || {}));
 }
+// ── Acknowledgement receipt for Meralco payments: each paid meter is one line in Payments (id "PM-<bill id>-n") sharing one AR no. ──
+const elFull = b => num(b.amount_override) || num(b.amount);
+const elDueNow = b => b.status === 'Paid' ? (num(b.paid_amount) || elFull(b)) : r2(Math.max(0, elFull(b) - num(b.paid_amount)));   // part-paid: only the balance is left
+const elOwnRcpts = b => DB.Payments.filter(p => String(p.id).startsWith(`PM-${b.id}-`));
+function elRcpts(b){   // also finds receipts made from the SOA's Record payment
+  const own = elOwnRcpts(b); if (own.length) return own;
+  const mt = byId('Meters', b.meter_id) || {}; if (!mt.tenant_id) return [];
+  const one = DB.Meters.filter(m => m.tenant_id === mt.tenant_id && utilOf(m) === 'Meralco' && m.type !== 'Building').length < 2, due = `(${utilDue('Meralco', b.period)}`;
+  const L = DB.Payments.filter(p => p.tenant_id === mt.tenant_id && !/^PM-/.test(p.id) && p.applies_to === 'Utilities' && String(p.or_no || '').startsWith('AR-') && /\bMERALCO\b/i.test(p.notes || '') && String(p.notes).toUpperCase().includes(due));
+  return one ? L : L.filter(p => Math.abs(num(p.amount) - elFull(b)) < 0.01);
+}
+// items: [{ b, amount, part }] → saves the payment lines under the next AR no. and returns it
+async function elMakeAR(items){
+  const b0 = items[0].b, date = String(b0.paid_date || today()).slice(0, 10), or_no = arNext(date);
+  await saveMany('Payments', items.map(({ b, amount, part }) => { const mt = byId('Meters', b.meter_id) || {};
+    return { id: `PM-${b.id}-${elOwnRcpts(b).length + 1}`, tenant_id: mt.tenant_id || 'PAST:' + meterName(mt), date, amount: r2(amount), method: b.method || '', bank: b.paid_to || '', reference: b.reference || '', proof_url: b.proof_url || '', or_no, applies_to: 'Utilities', notes: utilDesc(mt, b) + (part ? ', ' + part : '') }; }));
+  return or_no;
+}
+const elNoRcpt = bs => { const L = bs.filter(b => (b.status === 'Paid' || num(b.paid_amount)) && !elRcpts(b).length); return L.filter(b => b.paid_date === L[0].paid_date && (b.reference || '') === (L[0].reference || '')); };   // one receipt = one payment
+async function elReceipt(btn){
+  const L = elNoRcpt(elInvData(elInvIds).lines.map(y => y.c.b).filter(Boolean)); if (!L.length) return;
+  btn.disabled = true; btn.textContent = 'Creating…';
+  try { const ar = await elMakeAR(L.map(b => ({ b, amount: num(b.paid_amount) || elFull(b), part: b.status === 'Paid' ? '' : 'PARTIAL PAYMENT' }))); openAR(ar); }
+  catch(e){ btn.disabled = false; btn.textContent = 'Acknowledgement receipt'; toast('Receipt not saved: ' + e.message); }
+}
 function elPay(id){
   const b = byId('ElecBills', id), mt = byId('Meters', b.meter_id) || {}, sib = b.status === 'Paid' ? [] : elSiblings(b);
   editing = { elec: id };
   $('modal').classList.remove('wide'); $('m-body').className = 'body';
   $('m-title').textContent = `${UTIL} payment · ${meterName(mt)}`;
-  const line = (x, on, lock) => { const m = byId('Meters', x.meter_id) || {}; return `<div class="cov-row"><input type="checkbox" class="el-cov" value="${x.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''}><span>${esc(meterLabel(m) || m.unit)}</span><b>${peso(x.amount)}</b></div>`; };
+  const line = (x, on, lock) => { const m = byId('Meters', x.meter_id) || {}; return `<div class="cov-row"><input type="checkbox" class="el-cov" value="${x.id}" ${on ? 'checked' : ''} ${lock ? 'disabled' : ''}><span>${esc(meterLabel(m) || m.unit)}</span><b>${peso(elDueNow(x))}</b></div>`; };
   $('m-body').innerHTML = (sib.length ? `<div class="fld wide"><label>Meters covered by this payment</label>${line(b, true, true)}${sib.map(x => line(x, true, false)).join('')}</div>` : '')
     + `<div class="fld"><label>Date paid</label><input name="paid_date" type="date" value="${esc(b.paid_date || today())}"></div>
-    <div class="fld"><label>Amount paid (₱)</label><input name="paid_amount" id="el-pay-amt" type="number" step="any" value="${esc(b.paid_amount || b.amount)}"></div>
+    <div class="fld"><label>Amount paid (₱)</label><input name="paid_amount" id="el-pay-amt" type="number" step="any" value="${elDueNow(b)}">${b.status !== 'Paid' && num(b.paid_amount) ? `<div class="muted" style="font-size:12px">Balance: ${peso(num(b.paid_amount))} of ${peso(elFull(b))} was already received</div>` : ''}</div>
     <div class="fld"><label>Paid to</label><select name="paid_to">${opts(PAID_TO, b.paid_to || '', '—')}</select></div>
     <div class="fld"><label>Method</label><select name="method">${opts(['Bank transfer','GCash','Maya','Cash','Check'], b.method || 'Bank transfer')}</select></div>
     <div class="fld"><label>Reference no.</label><input name="reference" value="${esc(b.reference || '')}"></div>
     <div class="fld wide"><label>Proof of payment</label>${proofZone(b.proof_url)}</div>`;
   wireProofZone();
-  const sum = () => { const ids = [id, ...[...$('m-body').querySelectorAll('.el-cov:checked')].map(c => c.value).filter(v => v !== id)]; $('el-pay-amt').value = r2(ids.reduce((x, i) => x + num(byId('ElecBills', i).amount), 0)); };
+  const sum = () => { const ids = [id, ...[...$('m-body').querySelectorAll('.el-cov:checked')].map(c => c.value).filter(v => v !== id)]; $('el-pay-amt').value = r2(ids.reduce((x, i) => x + elDueNow(byId('ElecBills', i)), 0)); };
   $('m-body').querySelectorAll('.el-cov').forEach(c => c.onchange = sum);
   if (sib.length) sum();
   $('m-foot').innerHTML = `<div class="left">${b.status === 'Paid' ? `<button class="btn danger" onclick="elUnpay('${id}')">Mark unpaid</button>` : ''}</div><button class="btn ghost" onclick="closeForm()">Cancel</button><button class="btn" id="m-save" onclick="elPaySave('${id}')">Mark paid (with proof)</button>`;
@@ -2680,14 +2710,26 @@ async function elPaySave(id){
   try {
     if (proofPicked) { btn.textContent = 'Uploading proof…'; f.proof_url = await uploadProof(proofPicked); }
     const bills = ids.map(i => byId('ElecBills', i));
-    const together = bills.length > 1 ? `Paid together: ${bills.map(x => { const m = byId('Meters', x.meter_id) || {}; return (meterLabel(m) || m.unit) + ' ' + peso(x.amount); }).join(' + ')} = ${peso(f.paid_amount)}` : '';
-    await saveMany('ElecBills', bills.map(x => ({ ...x, ...f, paid_amount: bills.length > 1 ? x.amount : f.paid_amount, status: 'Paid', notes: together || x.notes || '' })));
-    closeForm(); rMeralco(); badges(); toast(bills.length > 1 ? `${bills.length} meters marked paid` : 'Marked paid');
+    const got = num(f.paid_amount), isNew = b.status !== 'Paid', due = bills.map(elDueNow), before = bills.map(x => isNew ? num(x.paid_amount) : 0);
+    const recv = bills.length > 1 ? due.slice() : [got];   // what each meter received in this payment; any difference from the total goes to the biggest one
+    if (bills.length > 1) { const k = due.indexOf(Math.max(...due)); recv[k] = r2(recv[k] + got - due.reduce((x, y) => x + y, 0)); }
+    const together = bills.length > 1 ? `Paid together: ${bills.map(x => { const m = byId('Meters', x.meter_id) || {}; return (meterLabel(m) || m.unit) + ' ' + peso(elDueNow(x)); }).join(' + ')} = ${peso(f.paid_amount)}` : '';
+    await saveMany('ElecBills', bills.map((x, i) => ({ ...x, ...f, paid_amount: bills.length > 1 ? elFull(x) : r2(before[i] + got), status: 'Paid', notes: together || x.notes || '' })));
+    let ar = '';
+    if (UTIL === 'Meralco') try {
+      const now = ids.map(i => byId('ElecBills', i));
+      if (isNew) ar = await elMakeAR(now.map((x, i) => ({ b: x, amount: recv[i], part: before[i] ? 'BALANCE' : '' })));
+      else { const own = elOwnRcpts(now[0]).slice(-1)[0];   // edited payment: keep its receipt in step
+        if (own) await save('Payments', { ...own, date: f.paid_date, method: f.method, bank: f.paid_to, reference: f.reference, proof_url: f.proof_url || own.proof_url, amount: elOwnRcpts(now[0]).length > 1 ? own.amount : got }); }
+    } catch(e){ closeForm(); rMeralco(); badges(); return toast('Payment saved, but the receipt was not. Open the invoice and click Acknowledgement receipt.'); }
+    closeForm(); rMeralco(); badges(); toast((bills.length > 1 ? `${bills.length} meters marked paid` : isNew ? 'Marked paid' : 'Payment saved') + (ar ? ' · ' + ar : ''));
+    if (ar) openAR(ar);   // straight to the acknowledgement receipt
   } catch(e){ btn.disabled = false; btn.textContent = 'Mark paid'; toast('Save failed: ' + e.message); }
 }
 async function elUnpay(id){
-  const b = byId('ElecBills', id);
-  try { await save('ElecBills', { ...b, status: 'Unpaid', paid_date: '', paid_amount: '' }); closeForm(); rMeralco(); badges(); toast('Marked unpaid'); } catch(e){ toast('Save failed: ' + e.message); }
+  const b = byId('ElecBills', id), own = elOwnRcpts(b);
+  if (own.length && !confirm(`Mark unpaid? This also removes its line on ${[...new Set(own.map(p => p.or_no))].join(', ')}.`)) return;
+  try { for (const p of own) await remove('Payments', p.id); await save('ElecBills', { ...b, status: 'Unpaid', paid_date: '', paid_amount: '' }); closeForm(); rMeralco(); badges(); toast('Marked unpaid'); } catch(e){ toast('Save failed: ' + e.message); }
 }
 
 // ── Bills Payable (Brookland's own bills) ───────────────
@@ -3841,7 +3883,9 @@ function arHTML(key){
     if (items.length > 1 && p.applies_to === 'Rent & CUSA') items.forEach((d, i) => lines.push([d, i ? null : num(p.amount), items.length])); else lines.push([items[0] || p.applies_to || 'PAYMENT', num(p.amount), 1]); });
   const c = 'border:1px solid #111;padding:6px 9px', sh = 'background:#e8e8e8';
   const mode = [p0.method, p0.bank, p0.reference ? 'Ref ' + p0.reference : ''].filter(Boolean).join(', ');
-  const rows = lines.map(([d, a, span]) => `<tr><td colspan="3" style="${c}">${esc(String(d).replace(/^PAST DUE:?\s*/i, 'PAST DUE: ').replace(/\s*[–—]\s*/g, ', ').replace(/\s*·\s*/g, ', '))}</td>${a === null ? '' : `<td style="${c};text-align:right;vertical-align:middle" rowspan="${span}">${peso(a)}</td>`}</tr>`).join('');
+  lines.forEach(l => l[0] = String(l[0]).replace(/^PAST DUE:?\s*/i, 'PAST DUE: ').replace(/\s*[–—]\s*/g, ', ').replace(/\s*·\s*/g, ', '));
+  const fit = soaFit(lines.map(l => soaTextW(l[0]) * 12 / 13), 420, 12, 12, 8).rows;   // one line per description
+  const rows = lines.map(([d, a, span], i) => `<tr><td colspan="3" style="${c}${fit[i].wrap ? '' : `;white-space:nowrap;font-size:${fit[i].fs}px`}">${esc(d)}</td>${a === null ? '' : `<td style="${c};text-align:right;vertical-align:middle" rowspan="${span}">${peso(a)}</td>`}</tr>`).join('');
   return `<div class="soa-doc" style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#111;max-width:640px;margin:0 auto;padding:28px 40px;background:#fff">
   <img src="${SOA_ASSET('brookland-logo.png')}" alt="Brookland Ventures Incorporated" style="height:58px;margin:0 0 18px 6px">
   <table style="width:100%;border-collapse:collapse">
