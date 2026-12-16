@@ -1810,7 +1810,7 @@ function utilDesc(mt, b){
 }
 function soaUtil(t, m, thru, withMeralco){
   const same = /^y/i.test(t.util_same_month || '');   // e.g. Andrei's: Nov Meralco goes on the Nov SOA only
-  const M = same ? m : (thru || utilThruDefault(m, t)), ME = same ? m : withMeralco ? monthsBack(m, 1) : M;   // Meralco can run a month later when asked
+  const M = same ? m : (thru || utilThruDefault(m, t)), ME = same ? m : m === '2026-12' && /andrei/i.test([t.tenant_name, t.trade_name].join(' ')) ? '2026-12' : withMeralco ? monthsBack(m, 1) : M;   // Andrei's overdue Dec 1 SOA also carries the Meralco due Dec 25   // Meralco can run a month later when asked
   const cur = [], past = [], from = same ? m : SOA_UTIL_FROM();
   const kwh = v => num(v).toLocaleString('en-PH', { maximumFractionDigits: 2 });
   DB.Meters.filter(mt => mt.tenant_id === t.id && mt.type !== 'Building').sort((a, b) => num(a.sort) - num(b.sort)).forEach(mt => {
@@ -3512,7 +3512,7 @@ function rBilling(){
     let pd = r2(openLeft + pastU), due = r2(openLeft + rentLeft + cusaLeft + u.pastTotal + u.curTotal + num(c.other_amt) + num(c.penalty) - left);
     if (pdSheetOn()) { const kept = pdKeepsUtil(t), sp = r2(pdSheetTotal(t.id) + allU.filter(r => (r[4] || '') < cut && r[1] > 0 && kept(r[3])).reduce((x, r) => x + r[1], 0)); due = r2(due - pd + sp); pd = sp; }   // past due from the sheet
     let rentShow = rentLeft, cusaShow = cusaLeft, held = null;
-    if (Pt === P0 && soaHeld(t, perNext(t, P0))) { const pb = DB.Bills.find(x => x.tenant_id === t.id && x.period === P), R = soaRows(pb), pen = r2(R.rows.filter(r => /^PENALTY/i.test(r[0])).reduce((x, r) => x + r[1], 0)); due = R.total; pd = r2(due - pen); held = { pen }; }
+    if (Pt === P0 && soaHeld(t, perNext(t, P0))) { const pb = DB.Bills.find(x => x.tenant_id === t.id && x.period === P), R = soaRows(pb), pen = r2(R.rows.filter(r => /^PENALTY/i.test(r[0])).reduce((x, r) => x + r[1], 0)); mer = r2(R.rows.filter(r => r.notDue).reduce((x, r) => x + r[1], 0)); due = R.total; pd = r2(due - pen - mer); held = { pen, mer }; }
     const none = '<span class="muted">—</span>';
     { const b0 = { ...(DB.Bills.find(x => x.tenant_id === t.id && x.period === P) || { bill_date: $('r-bill-date').value, due_date: dayOf(P, 1) }), ...c, tenant_id: t.id, period: P };
       if (soaCarry(t, b0)) { const R = soaRows(b0), of = re => r2(R.rows.filter(r => re.test(r[0])).reduce((x, r) => x + r[1], 0)); pd = of(/^PAST DUE/i); rentShow = of(/^RENT/i); cusaShow = of(/^CUSA/i); due = R.total; } }   // same figures as the SOA
@@ -3524,7 +3524,7 @@ function rBilling(){
       <td class="num">${pd ? `<b style="color:var(--red)">${peso(pd).slice(1)}</b>${held && held.pen ? `<span class="muted" style="white-space:nowrap" title="Penalty"> + ${peso(held.pen).slice(1)} penalty</span>` : ''}` : '<span class="muted">—</span>'}</td>
       <td class="num">${held ? none : !c.rent && t.rent_payment === 'PDC' ? '<span class="muted">PDC</span>' : pv(c.rent + c.rent_vat, rentShow)}</td>
       <td class="num">${held ? none : !c.cusa && (t.cusa_payment === 'PDC' || t.cusa_payment === 'Combined with rent') ? '<span class="muted">PDC</span>' : pv(c.cusa, cusaShow)}</td>
-      <td class="num">${held ? none : f(kind('Meralco'))}</td>
+      <td class="num">${held ? f(held.mer) : f(kind('Meralco'))}</td>
       <td class="num">${held ? none : f(kind('Primewater'))}</td>
       <td class="num">${held ? none : f(kind('Waste'))}</td>
       <td class="num"><b id="tot-${t.id}">${due > 0 ? peso(due) : due < 0 ? `<span style="color:var(--green-d)">${peso(-due)} credit</span>` : '<span style="color:var(--green-d)">Paid</span>'}</b></td>
@@ -3728,8 +3728,10 @@ function soaRows(bill, noSheetPD){
   rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) && !(num(t.penalty_grace) && /^PAST DUE/i.test(String(r[0])))) r.od = true; else if (num(t.penalty_grace)) r.od = false; });   // with grace days: one penalty per SOA, on its own due date, so carried-over items are not charged twice
   const penRows = rows.filter(r => /^PENALTY\b/i.test(String(r[0]))); if (penRows.length) rows.push(...penRows.map(r => rows.splice(rows.indexOf(r), 1)[0]));   // penalty goes last
   if (late && soaFollow(t)) {   // the whole SOA is overdue: every line reads as past due
-    rows.forEach(r => { if (r[1] > 0 && !/^(PENALTY|PAST DUE)\b/i.test(String(r[0]))) r[0] = 'PAST DUE: ' + r[0]; });
-    const pen = scope.has('PENALTY'); scope.clear(); if (rows.some(r => /^PAST DUE/i.test(r[0]))) scope.add('PAST DUE'); if (pen) scope.add('PENALTY');
+    const notDue = r => { const e = r.pay?.type === 'elec' && DB.ElecBills.find(x => x.id === r.pay.id), mt = e && byId('Meters', e.meter_id), P = e && DB.ElecPeriods.find(x => x.id === (utilOf(mt || {}) === 'Primewater' ? 'PW-' : '') + e.period); return !!(P && P.due_date && String(P.due_date).slice(0, 10) >= today()); };   // a utility bill whose own due date has not passed
+    rows.forEach(r => { if (notDue(r)) { r.od = false; r.notDue = true; } else if (r[1] > 0 && !/^(PENALTY|PAST DUE)\b/i.test(String(r[0]))) r[0] = 'PAST DUE: ' + r[0]; });
+    const rank = r => /^PENALTY/i.test(r[0]) ? 4 : r.notDue ? 3 : r.pay?.type === 'waste' ? 2 : r.pay?.type === 'elec' ? 1 : 0; rows.sort((a, b) => rank(a) - rank(b));
+    const pen = scope.has('PENALTY'); scope.clear(); if (rows.some(r => /^PAST DUE/i.test(r[0]))) scope.add('PAST DUE'); if (pen) scope.add('PENALTY'); rows.filter(r => r.notDue).forEach(r => scope.add(/^PRIMEWATER/i.test(r[0]) ? 'PRIMEWATER' : 'MERALCO'));
   }
   const total = r2(rows.reduce((x, r) => x + r[1], 0));
   rows.forEach(r => { if (r.pay && r[1] > 0) r.pay.amount = r[1]; r[0] = String(r[0]).replace(/\s*[–—]\s*/g, ' ').replace(/\s*·\s*/g, ', ').replace(/\s+/g, ' ').trim(); });
