@@ -625,7 +625,7 @@ const FORMS = {
     ['type','Billed to','select',['Tenant','Building']],['sort','Order in list','number'],
     ['active','Active','select',['Yes','No']],['notes','Notes','textarea',null,1]]},
   Payables: { title:'Bill', fields:[
-    ['category','Bill','select',['Meralco','Primewater','Waste hauler','Bedoo Internet','Construction','Others']],['payee','Payee','text'],
+    ['category','Bill','select',['Meralco','Primewater','Waste hauler','Bedoo Internet','Others']],['payee','Payee','text'],
     ['billing_period','Billing period / Remarks','text',null,1],
     ['bill_date','Bill date','date'],['due_date','Due date','date'],
     ['amount','Amount (₱)','number'],['bill_url','Copy of the bill (optional)','proof',null,1]]},
@@ -2794,8 +2794,8 @@ async function elUnpay(id){
 }
 
 // ── Bills Payable (Brookland's own bills) ───────────────
-const PB_CATS = ['Meralco','Primewater','Waste hauler','Bedoo Internet','Construction','Others'];
-const PB_OLD = { 'Construction / Renovation': 'Construction', 'Other': 'Others' };   // earlier names
+const PB_CATS = ['Meralco','Primewater','Waste hauler','Bedoo Internet','Others'];
+const PB_OLD = { 'Construction / Renovation': 'Construction', 'Construction': 'Construction', 'Other': '' };   // earlier names, now under Others (value = payee when none was typed)
 const PAY_FROM = ['Security Bank (BVI)','GCash (MFRG)','Cash','Check'];
 const pbOverdue = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date < today());
 const pbDueSoon = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date >= today() && b.due_date <= addDays(today(), 5));
@@ -3231,7 +3231,7 @@ async function dsReimburseSave(){
 async function dsUnreimburse(id){ const d = DB.Disbursements.find(x => x.id === id); try { await save('Disbursements', { ...d, status: 'To reimburse', reimbursed_date: '', reimbursed_ref: '', reimbursed_proof: '' }); closeForm(); render(); } catch(e){ toast(e.message); } }
 
 function rPayables(){
-  DB.Payables.forEach(b => { if (PB_OLD[b.category]) b.category = PB_OLD[b.category]; });
+  DB.Payables.forEach(b => { if (b.category in PB_OLD) { b.payee = b.payee || PB_OLD[b.category]; b.category = 'Others'; } });
   const mo = $('f-pb-month'); if (!mo.value) mo.value = thisMonth();
   if (!$('f-pb-cat').options.length) $('f-pb-cat').innerHTML = opts(PB_CATS, null, 'All bills');
   const m = mo.value, cat = $('f-pb-cat').value;
@@ -4371,10 +4371,11 @@ function openForm(t, id, preset){
   $('m-foot').innerHTML = `<div class="left">${extra.join('')}</div><button class="btn ghost" onclick="closeForm()">Cancel</button><button class="btn" id="m-save" onclick="submitForm()">Save</button>`;
   $('ovl').classList.add('on');
   wireProofZone();
-  if (t === 'Payables') {   // utilities: payee fills in by itself; a typed payee is kept
-    const c = $('m-body').querySelector('[name=category]'), p = $('m-body').querySelector('[name=payee]'), auto = { 'Meralco':'Meralco', 'Primewater':'Primewater', 'Bedoo Internet':'Bedoo' };
-    const fill = () => { if (!p.value.trim() || Object.values(auto).includes(p.value.trim())) p.value = auto[c.value] || ''; };
-    c.onchange = fill; if (!id) fill();
+  if (t === 'Payables') {   // the payee is asked only for Others; the rest fill it in by themselves
+    const c = $('m-body').querySelector('[name=category]'), p = $('m-body').querySelector('[name=payee]'), auto = { 'Meralco':'Meralco', 'Primewater':'Primewater', 'Waste hauler':'Waste hauler', 'Bedoo Internet':'Bedoo' };
+    const show = () => { p.closest('.fld').style.display = c.value === 'Others' ? '' : 'none'; };
+    c.onchange = () => { p.value = auto[c.value] || ''; show(); if (c.value === 'Others') p.focus(); };
+    if (!id) p.value = auto[c.value] || ''; show();
   }
 }
 function defaults(t){ return ({ Tenants:{status:'Active', rent_vat:'No', rent_frequency:'Monthly', soa_status:'Send', cusa_mode:'Per sqm', floor:'Ground Floor'}, Payments:{date:today(), method:'Bank transfer', applies_to:'Rent & CUSA'}, Payables:{category:'Meralco', status:'Unpaid'}, Meters:{type:'Tenant', active:'Yes'}, PDCs:{status:'On hand'} })[t]; }
@@ -4464,6 +4465,7 @@ async function submitForm(){
   if (t === 'PDCs' && (!row.tenant_id || !num(row.amount) || !row.check_date)) return toast('Tenant, amount and check date are required');
   if (t === 'Payments' && !row.by) row.by = ME;
   if (t === 'Payables' && (!row.category || !num(row.amount) || !row.due_date)) return toast('Bill, amount and due date are required');
+  if (t === 'Payables' && row.category === 'Others' && !row.payee) return toast('Type the payee');
   if (t === 'Payables' && !row.status) row.status = 'Unpaid';
   if (t === 'Meters') { if (!row.utility) row.utility = UTIL; if (!row.tenant_id && !row.payer) return toast('Pick a tenant or type a name'); if (!row.sort) row.sort = activeMeters().length + 1; }
   btn.disabled = true; btn.textContent = 'Saving…';
