@@ -3853,11 +3853,23 @@ function soaEffBill(b){
   const x = e ? { ...r, bill_date: e.bill_date || r.bill_date, due_date: e.due_date || b.due_date } : r;
   return over && x.due_date === b.due_date ? { ...x, due_text: 'PAY IMMEDIATELY' } : x;
 }
+// Andrei's: overdue rent & CUSA of a month on one line, and overdue Meralco of the same due date on one line (Record payment still lists each item)
+function soaMerge(rows){
+  const out = [], at = {};
+  rows.forEach(r => {
+    const d = String(r[0]), rc = /^PAST DUE: (RENT|CUSA) (\([A-Z]{3} \d{4}\))$/i.exec(d), me = /^PAST DUE: MERALCO\b.*?(\([A-Z]{3} \d{1,2}, \d{4}.*\))$/i.exec(d);
+    const k = rc ? 'R' + rc[2] : me ? 'M' + me[1] : '';
+    if (k && at[k]) { const x = at[k]; x[0] = rc ? `PAST DUE: RENT & CUSA ${rc[2]}` : `PAST DUE: MERALCO ${me[1]}`; x[1] = r2(x[1] + r[1]); return; }
+    const c = Object.assign([...r], r); out.push(c); if (k) at[k] = c;
+  });
+  return out;
+}
 function soaView(b){
   const R = soaRows(b), e = soaEdits[b.id];
   // sheet remark "2800 BALANCE; RENT + CUSA (NOV 2026)": shown as two lines (paying still clears the one row in the sheet)
   if (!b.kind && soaFollow(R.t)) R.rows = R.rows.flatMap(r => { const m = r.pay?.type === 'pd' && /^PAST DUE:\s*([\d,]+(?:\.\d+)?)\s*BALANCE\s*[;,+]\s*(.+)$/i.exec(r[0]), v = m ? num(m[1].replace(/,/g, '')) : 0;
     return v > 0 && v < r[1] ? [['PAST DUE: UNPAID BALANCE', v], ['PAST DUE: ' + m[2].replace(/\s*\+\s*/g, ' & '), r2(r[1] - v)]].map(([d, a]) => Object.assign([d, a], { pay: r.pay, od: r.od })) : [r]; });
+  if (!b.kind && /andrei/i.test([R.t?.tenant_name, R.t?.trade_name].join(' '))) R.rows = soaMerge(R.rows);
   if (!e) return R;
   const rows = e.rows.filter(r => String(r[0]).trim() || num(r[1])).map(r => Object.assign([String(r[0]).trim(), r2(num(r[1]))], { od: !!r[2] }));
   return { ...R, t: { ...R.t, tenant_name: e.client || R.t.tenant_name }, scope: e.scope ?? R.scope, rows, total: r2(rows.reduce((x, r) => x + r[1], 0)) };
