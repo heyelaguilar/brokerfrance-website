@@ -54,10 +54,11 @@ async function getAccessToken(sa) {
 }
 
 async function sheetsFromEnv() {
-  // Sheet ID: from BROOKLAND_SHEET_ID (bare ID or full URL, any stray text ignored), else the default CRM sheet
-  const DEFAULT_SHEET_ID = '1q2UJYCdq5X2OtDexM7igwooxDMvtusGYL6OXHXR-aow';
-  const raw = String(process.env.BROOKLAND_SHEET_ID || '');
-  const sheetId = (raw.match(/\/d\/([a-zA-Z0-9_-]{30,})/) || raw.match(/([a-zA-Z0-9_-]{30,})/) || [])[1] || DEFAULT_SHEET_ID;
+  // Sheet ID: the current CRM sheet below (BROOKLAND_SHEET_ID_OVERRIDE can point elsewhere)
+  // Dec 16, 2026: moved to a copy owned by another account (the old sheet's owner ran out of Google storage, so it could no longer be edited)
+  const CURRENT_SHEET_ID = '1OqcN4abgIZ5H2tfuQs2AHtoECgEP4rAtsxBtaJo6Tas';   // old: 1q2UJYCdq5X2OtDexM7igwooxDMvtusGYL6OXHXR-aow
+  const raw = String(process.env.BROOKLAND_SHEET_ID_OVERRIDE || '');
+  const sheetId = (raw.match(/\/d\/([a-zA-Z0-9_-]{30,})/) || raw.match(/([a-zA-Z0-9_-]{30,})/) || [])[1] || CURRENT_SHEET_ID;
   let sa;
   try { sa = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON); } catch { return { error: 'GOOGLE_SERVICE_ACCOUNT_JSON is missing' }; }
   const token = await getAccessToken(sa);
@@ -70,7 +71,7 @@ async function sheetsFromEnv() {
       try { msg = JSON.parse(text).error.message; } catch { if (/^\s*</.test(text)) msg = 'Google rejected the request (check BROOKLAND_SHEET_ID)'; }
       const where = (decodeURIComponent(path).match(/'([^']+)'!/) || [])[1];
       if (r.status === 403) msg += (method === 'GET' ? ' (reading' : ' (saving') + (where ? ` the "${where}" tab` : '') + ') — ' + sa.client_email + ' is an Editor of the sheet, so check Data → Protect sheets and ranges' + (where ? ` for "${where}"` : '') + ' and remove the protection, or add that email to it';
-      if (r.status === 404) msg += ' — sheet not found, check BROOKLAND_SHEET_ID';
+      if (r.status === 404) msg += ' — sheet not found — share it with ' + sa.client_email + ' as Editor';
       throw new Error(`Sheets ${r.status}: ${msg}`);
     }
     return text ? JSON.parse(text) : {};
