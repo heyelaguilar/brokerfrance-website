@@ -3791,7 +3791,7 @@ function soaHTML(bill, width = 604){
   <img src="${SOA_ASSET('brookland-logo.png')}" alt="Brookland Ventures Incorporated" style="height:56px;margin:0 0 22px 6px">
   <table style="width:100%;border-collapse:collapse">
     <tr><td rowspan="2" colspan="2" style="${c};${sh};font-weight:700;width:57%;vertical-align:middle">STATEMENT OF ACCOUNT</td><td colspan="2" style="${c};padding:9px"><span>BILLING DATE</span><span style="float:right">${dmy(bill.bill_date)}</span></td></tr>
-    <tr><td colspan="2" style="${c};padding:9px"><span>DUE DATE</span><span style="float:right;font-weight:700">${dmy(bill.due_date)}</span></td></tr>
+    <tr><td colspan="2" style="${c};padding:9px"><span>DUE DATE</span><span style="float:right;font-weight:700">${bill.due_text || dmy(bill.due_date)}</span></td></tr>
     <tr><td colspan="4" style="${c};padding:8px 9px"><div style="color:#6e6e6e">CLIENT NAME</div><b>${esc(t.tenant_name || t.trade_name)}</b></td></tr>
     <tr><td colspan="4" style="${c};padding:8px 9px"><div style="color:#6e6e6e">SCOPE</div><b>${esc(scope || '—')}</b></td></tr>
     <tr><td colspan="4" style="${c};${sh};text-align:center;font-weight:700">DETAILS</td></tr>
@@ -3840,7 +3840,14 @@ function openSOA(billId){
 // ── Editable SOA: change any line, amount, date, name or scope, add a penalty, then save as PDF / JPG.
 // Edits live in this browser tab only (not saved to the sheet); PDF, JPG, Copy image, Print and Email use them.
 const soaEdits = {};
-function soaEffBill(b){ const e = soaEdits[b.id]; return e ? { ...b, bill_date: e.bill_date || b.bill_date, due_date: e.due_date || b.due_date } : b; }
+// Overdue SOA of a tenant with a grace-period penalty (Squeeze Spot): billing date = the day it is generated, due date = PAY IMMEDIATELY.
+// The real due date stays on the bill because the penalty is counted from it; a date changed in Edit still shows.
+function soaEffBill(b){
+  const e = soaEdits[b.id], t = tn(b.tenant_id), over = !b.kind && num(t?.penalty_grace) && penLate(t, b.due_date);
+  const r = over ? { ...b, bill_date: today() } : b;
+  const x = e ? { ...r, bill_date: e.bill_date || r.bill_date, due_date: e.due_date || b.due_date } : r;
+  return over && x.due_date === b.due_date ? { ...x, due_text: 'PAY IMMEDIATELY' } : x;
+}
 function soaView(b){
   const R = soaRows(b), e = soaEdits[b.id]; if (!e) return R;
   const rows = e.rows.filter(r => String(r[0]).trim() || num(r[1])).map(r => Object.assign([String(r[0]).trim(), r2(num(r[1]))], { od: !!r[2] }));
@@ -4100,7 +4107,7 @@ async function soaPDF(bill){
   const Tg = (str, x, yy) => { doc.setFont('helvetica', 'normal'); doc.setFontSize(FS); doc.setTextColor(...grey); doc.text(clean(str), x, yy); };
   cell(L, y, MID + 12, TOP * 2, 1); T('STATEMENT OF ACCOUNT', L + 3, mid(y, TOP * 2), { b: 1 });
   cell(MID + 12, y, R, TOP); T('BILLING DATE', MID + 15, mid(y, TOP)); T(dmy(bill.bill_date), R - 3, mid(y, TOP), { a: 'right' });
-  cell(MID + 12, y + TOP, R, TOP); T('DUE DATE', MID + 15, mid(y + TOP, TOP)); T(dmy(bill.due_date), R - 3, mid(y + TOP, TOP), { a: 'right', b: 1 });
+  cell(MID + 12, y + TOP, R, TOP); T('DUE DATE', MID + 15, mid(y + TOP, TOP)); T(bill.due_text || dmy(bill.due_date), R - 3, mid(y + TOP, TOP), { a: 'right', b: 1 });
   y += TOP * 2;
   cell(L, y, R, 14); Tg('CLIENT NAME', L + 3, y + 5.5); T(t.tenant_name || t.trade_name || '', L + 3, y + 11, { b: 1 });
   y += 14;
