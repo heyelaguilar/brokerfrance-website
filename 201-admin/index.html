@@ -4151,7 +4151,7 @@ async function soaPDF(bill){
   return { doc, filename: soaName(bill) + '.pdf', amountDue: total };
 }
 async function downloadSOA(id){ try { const { doc, filename } = await soaPDF(billish(id)); doc.save(filename); } catch(e){ toast(e.message); } }
-const fill = (tpl, b, amt) => String(tpl).replace(/\{month\}/g, fmtMonth(b.period)).replace(/\{tenant\}/g, tName(b.tenant_id)).replace(/\{amount\}/g, peso(amt)).replace(/\{due\}/g, fmtDate(b.due_date));
+const fill = (tpl, b, amt) => (soaEffBill(b).due_text ? String(tpl).replace(/(?:(?:on or before|on|by)\s+)?\{due\}/gi, 'immediately') : String(tpl)).replace(/\{month\}/g, fmtMonth(b.period)).replace(/\{tenant\}/g, tName(b.tenant_id)).replace(/\{amount\}/g, peso(amt)).replace(/\{due\}/g, fmtDate(b.due_date));
 async function sendSOA(id, btn, quiet){
   const b = billish(id), t = tn(b.tenant_id);
   if (!t?.email) { toast(`${t?.tenant_name || 'Tenant'} has no email on file`); return false; }
