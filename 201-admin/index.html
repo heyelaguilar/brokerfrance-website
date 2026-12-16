@@ -1776,9 +1776,10 @@ const unitRank = t => { const m = /(\d+)/.exec(String(t.unit || '')); return m ?
 const soaList = () => activeTenants().slice().sort((a, b) => unitRank(a) - unitRank(b) || floorRank(a.floor) - floorRank(b.floor) || String(a.tenant_name).localeCompare(b.tenant_name));   // by floor / unit
 const perNext = (t, P) => num(t.due_day) === 1 ? nextMonthOf(P) : P;
 // Squeeze Spot: while the Dec 1 SOA is unpaid, the December batch shows only that (past due + penalty). The Jan 1 bill is added from the SOA window.
+const soaFollow = t => /squeeze|andrei/i.test([t?.tenant_name, t?.trade_name].join(' '));   // overdue tenants handled this way: Squeeze Spot, Andrei's Billiards (Francis)
 const soaHoldOff = () => { try { return JSON.parse(S.soa_hold_off || '[]'); } catch(e){ return []; } };
 function soaHeld(t, per){   // → the unpaid previous SOA shown in place of `per`, or null
-  if (per !== '2027-01' || !/squeeze/i.test([t.tenant_name, t.trade_name].join(' ')) || soaHoldOff().includes(t.id + ':' + per)) return null;
+  if (per !== '2027-01' || !soaFollow(t) || soaHoldOff().includes(t.id + ':' + per)) return null;
   const pb = DB.Bills.find(b => b.tenant_id === t.id && b.period === monthsBack(per, 1));
   return pb && soaRows(pb).total > 0.004 ? pb : null;
 }
@@ -3652,9 +3653,11 @@ const cusaLine = (t, period) => {
 };
 const dmy = d => { if (!d) return ''; if (!/^\d{4}-\d{2}-\d{2}/.test(d)) return String(d); const x = new Date(d + 'T00:00:00'); return x.getDate() + ' ' + x.toLocaleString('en-US', { month: 'short' }) + ' ' + x.getFullYear(); };
 // Squeeze Spot: what is still unpaid on the previous SOA (rent, CUSA, penalty) is carried to the next one by itself.
-// A row typed for them in the sheet's PAST DUE tab wins over this. Unpaid water, waste and Meralco already carry on their own.
+// A row typed for them in the sheet's PAST DUE tab that mentions that month wins over this. Unpaid water, waste and Meralco already carry on their own.
 function soaCarry(t, bill){
-  if (!/squeeze/i.test([t.tenant_name, t.trade_name].join(' ')) || bill.period < '2027-01' || pdSheetRows(t.id).length) return null;
+  if (!soaFollow(t) || bill.period < '2027-01') return null;
+  const pm = fmtMonth(monthsBack(bill.period, 1)).slice(0, 3);   // the typed row wins only if it already covers that month
+  if (pdSheetRows(t.id).some(r => new RegExp('\\b' + pm, 'i').test(String(r.description || '')) || !String(r.description || '').trim())) return null;
   const pb = DB.Bills.find(b => b.tenant_id === t.id && b.period === monthsBack(bill.period, 1)); if (!pb) return null;
   const before = bill._before || bill.period + '-01';   // payments from this SOA's month on are counted on this SOA
   let q = { ...pb, _before: [before, bill.period + '-01'].sort()[0] };
@@ -3724,7 +3727,7 @@ function soaRows(bill, noSheetPD){
   const late = penLate(t, bill.due_date);
   rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) && !(num(t.penalty_grace) && /^PAST DUE/i.test(String(r[0])))) r.od = true; else if (num(t.penalty_grace)) r.od = false; });   // with grace days: one penalty per SOA, on its own due date, so carried-over items are not charged twice
   const penRows = rows.filter(r => /^PENALTY\b/i.test(String(r[0]))); if (penRows.length) rows.push(...penRows.map(r => rows.splice(rows.indexOf(r), 1)[0]));   // penalty goes last
-  if (late && num(t.penalty_grace)) {   // the whole SOA is overdue: every line reads as past due
+  if (late && soaFollow(t)) {   // the whole SOA is overdue: every line reads as past due
     rows.forEach(r => { if (r[1] > 0 && !/^(PENALTY|PAST DUE)\b/i.test(String(r[0]))) r[0] = 'PAST DUE: ' + r[0]; });
     const pen = scope.has('PENALTY'); scope.clear(); if (rows.some(r => /^PAST DUE/i.test(r[0]))) scope.add('PAST DUE'); if (pen) scope.add('PENALTY');
   }
@@ -3756,7 +3759,7 @@ const pdSheetTotal = tid => r2(pdSheetRows(tid).reduce((x, r) => x + num(r.amoun
 // Squeeze Spot: unpaid utilities from older months (e.g. Oct waste ₱1,000) stay as past due next to the sheet's PAST DUE tab,
 // unless the sheet's remarks already list that utility. Used by the SOA and by the SOA table.
 function pdKeepsUtil(t){
-  if (!/squeeze/i.test([t.tenant_name, t.trade_name].join(' '))) return () => false;
+  if (!soaFollow(t)) return () => false;
   const typed = pdSheetRows(t.id).map(r => String(r.description || '')).join(' ').toUpperCase();
   return d => !typed.includes((/WASTE|PRIMEWATER|MERALCO/i.exec(d) || ['?'])[0].toUpperCase());
 }
@@ -3843,13 +3846,17 @@ const soaEdits = {};
 // Overdue SOA of a tenant with a grace-period penalty (Squeeze Spot): billing date = the day it is generated, due date = PAY IMMEDIATELY.
 // The real due date stays on the bill because the penalty is counted from it; a date changed in Edit still shows.
 function soaEffBill(b){
-  const e = soaEdits[b.id], t = tn(b.tenant_id), over = !b.kind && num(t?.penalty_grace) && penLate(t, b.due_date);
+  const e = soaEdits[b.id], t = tn(b.tenant_id), over = !b.kind && soaFollow(t) && penLate(t, b.due_date);
   const r = over ? { ...b, bill_date: today() } : b;
   const x = e ? { ...r, bill_date: e.bill_date || r.bill_date, due_date: e.due_date || b.due_date } : r;
   return over && x.due_date === b.due_date ? { ...x, due_text: 'PAY IMMEDIATELY' } : x;
 }
 function soaView(b){
-  const R = soaRows(b), e = soaEdits[b.id]; if (!e) return R;
+  const R = soaRows(b), e = soaEdits[b.id];
+  // sheet remark "2800 BALANCE; RENT + CUSA (NOV 2026)": shown as two lines (paying still clears the one row in the sheet)
+  if (!b.kind && soaFollow(R.t)) R.rows = R.rows.flatMap(r => { const m = r.pay?.type === 'pd' && /^PAST DUE:\s*([\d,]+(?:\.\d+)?)\s*BALANCE\s*[;,+]\s*(.+)$/i.exec(r[0]), v = m ? num(m[1].replace(/,/g, '')) : 0;
+    return v > 0 && v < r[1] ? [['PAST DUE: UNPAID BALANCE', v], ['PAST DUE: ' + m[2].replace(/\s*\+\s*/g, ' & '), r2(r[1] - v)]].map(([d, a]) => Object.assign([d, a], { pay: r.pay, od: r.od })) : [r]; });
+  if (!e) return R;
   const rows = e.rows.filter(r => String(r[0]).trim() || num(r[1])).map(r => Object.assign([String(r[0]).trim(), r2(num(r[1]))], { od: !!r[2] }));
   return { ...R, t: { ...R.t, tenant_name: e.client || R.t.tenant_name }, scope: e.scope ?? R.scope, rows, total: r2(rows.reduce((x, r) => x + r[1], 0)) };
 }
