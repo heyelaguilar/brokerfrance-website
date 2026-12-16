@@ -559,7 +559,7 @@ const PAY_MODES = ['PDC','Bank transfer','Check','Cash','GCash / Maya'];
 const CUSA_PAY = ['Combined with rent','Bank transfer','PDC','Check','Cash','GCash / Maya','No CUSA'];
 const RENT_FREQ = ['Monthly','Bi-annual','Annual'];
 const FREQ_MONTHS = {'Monthly':1,'Bi-annual':6,'Annual':12};
-const PDC_STATUS = ['On hand','Deposited','Cleared','Bounced','Replaced','Returned to tenant'];
+const PDC_STATUS = ['On hand','Deposited','Cleared','Bounced','Do not deposit','Replaced','Returned to tenant'];   // Do not deposit = tenant pays that month by bank transfer instead, so the SOA bills it
 
 const SETTINGS_FIELDS = [
   ['h','Statement of Account header'],
@@ -661,6 +661,8 @@ const ordinal = n => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !=
 const dueLabel = t => (t.rent_frequency && t.rent_frequency !== 'Monthly') ? t.rent_frequency : !num(t.due_day) ? '' : num(t.due_day) >= 30 ? 'EOM' : ordinal(num(t.due_day));
 const isCheck = mode => mode === 'PDC' || mode === 'Check';
 // Parts of a tenant's monthly dues that are NOT covered by a check → these need an SOA
+// a month whose check is marked "Do not deposit" is paid by bank transfer: rent & CUSA go on that month's SOA
+const btMonth = (t, m) => t && DB.PDCs.some(p => p.tenant_id === t.id && p.status === 'Do not deposit' && String(p.check_date).slice(0, 7) === m) ? { ...t, payment_mode: 'Bank transfer', rent_payment: 'Bank transfer', cusa_payment: noCusa(t) ? t.cusa_payment : 'Bank transfer' } : t;
 function soaParts(t, cusa){
   const rentBT = !isCheck(t.rent_payment || t.payment_mode);
   const cusaBT = cusa > 0 && t.cusa_payment !== 'Combined with rent' && (rentBT || !isCheck(t.cusa_payment));
@@ -679,7 +681,7 @@ const soaTenants = () => activeTenants().filter(t => { const m = t.cusa_mode || 
 const activeTenants = () => DB.Tenants.filter(t => (t.status || 'Active') !== 'Moved Out').sort(byUnit);
 function toast(m){ const t=$('toast'); t.textContent=m; t.classList.add('on'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('on'),3000); }
 function opts(list, sel, blank){ return (blank!=null?`<option value="">${esc(blank)}</option>`:'') + list.map(o=>`<option ${o===sel?'selected':''}>${esc(o)}</option>`).join(''); }
-const PILL = {'Active':'p-green','Paid':'p-green','Cleared':'p-green','Sent':'p-green','On hand':'p-blue','Deposited':'p-amber','Draft':'p-amber','Unsent':'p-amber','Notice to Vacate':'p-amber','Partial':'p-amber','Bounced':'p-red','Overdue':'p-red','Unpaid':'p-red','Failed':'p-red','Open':'p-blue','Liquidated':'p-green','Over':'p-red','From fund':'p-blue','Company paid':'p-green','To reimburse':'p-amber'};
+const PILL = {'Active':'p-green','Paid':'p-green','Cleared':'p-green','Sent':'p-green','On hand':'p-blue','Deposited':'p-amber','Draft':'p-amber','Unsent':'p-amber','Notice to Vacate':'p-amber','Partial':'p-amber','Bounced':'p-red','Do not deposit':'p-red','Overdue':'p-red','Unpaid':'p-red','Failed':'p-red','Open':'p-blue','Liquidated':'p-green','Over':'p-red','From fund':'p-blue','Company paid':'p-green','To reimburse':'p-amber'};
 const pill = s => s ? `<span class="pill ${PILL[String(s).split(':')[0]] || ''}">${esc(s)}</span>` : '';
 const vatOn = () => String(set('vat_on')).toLowerCase() === 'on';
 const set = k => S[k] ?? (SETTINGS_FIELDS.find(f => f[0] === k) || [])[3] ?? '';
@@ -1366,6 +1368,22 @@ async function squeezeGrace5(){
     await save('Settings', { id:'mig_sq_grace5', value: new Date().toISOString() }); S.mig_sq_grace5 = '1';
   } catch(e){ console.error('squeeze grace failed', e); }
 }
+// Ashcol asked not to deposit the Dec 8 check; paying by bank transfer. Overdue: 8% penalty on the ₱22,000
+async function ashcolDec(){
+  if (DEMO || S.mig_ashcol_dec8) return;
+  try {
+    const t = DB.Tenants.find(x => isAshcol(x)); if (!t) return;
+    const ck = DB.PDCs.find(p => p.tenant_id === t.id && (p.check_no === '0020293357' || String(p.check_date).slice(0, 7) === '2026-12'));
+    if (ck && ck.status === 'Cleared') return console.error('ashcol: Dec check already cleared');
+    const note = 'Tenant asked not to deposit; paying by bank transfer';
+    if (ck) await save('PDCs', { ...ck, status: 'Do not deposit', deposited_date: '', notes: [ck.notes, note].filter(Boolean).join(' · ') });
+    else await save('PDCs', { tenant_id: t.id, bank: '', check_no: '0020293357', amount: 22000, check_date: '2026-12-08', for_period: '2026-12', status: 'Do not deposit', notes: note });
+    const b = DB.Bills.find(x => x.tenant_id === t.id && x.period === '2026-12') || { tenant_id: t.id, period: '2026-12' };
+    const c = computeBill(t, '2026-12', {}), base = r2(c.rent + c.rent_vat + c.cusa), pen = r2(base * 0.08);
+    await save('Bills', { ...b, bill_date: today(), due_date: '2026-12-08', rent: c.rent, rent_vat: c.rent_vat, cusa: c.cusa, water_amt: 0, elec_amt: 0, waste: 0, other_label: '', other_amt: 0, ewt: c.ewt, penalty_pct: 8, penalty: pen, total: r2(base - c.ewt + pen), util_thru: '2026-12', status: 'Draft', sent_at: '' });
+    await save('Settings', { id:'mig_ashcol_dec8', value: new Date().toISOString() }); S.mig_ashcol_dec8 = '1';
+  } catch(e){ console.error('ashcol failed', e); }
+}
 async function v52MeralcoFixPaid(){
   if (DEMO || S.mig_v52_mer_fix_paid) return;
   try {
@@ -1694,6 +1712,7 @@ async function reload(){
     await andreiMeters();
     await squeezeWasteNov();
     await squeezeGrace5();
+    await ashcolDec();
     await akmasArrears();
     await autoFixedBills();
     await wasteFees();
@@ -1773,7 +1792,8 @@ const soaHold = t => t.soa_status === 'Hold';
 const floorRank = f => { const m = /(\d+)/.exec(String(f || '')); return /ground/i.test(f || '') ? 1 : m ? +m[1] : 99; };
 const unitRank = t => { const m = /(\d+)/.exec(String(t.unit || '')); return m ? +m[1] : floorRank(t.floor) * 100 + 99; };
 const soaList = () => activeTenants().slice().sort((a, b) => unitRank(a) - unitRank(b) || floorRank(a.floor) - floorRank(b.floor) || String(a.tenant_name).localeCompare(b.tenant_name));   // by floor / unit
-const soaFollow = t => /squeeze|andrei/i.test([t?.tenant_name, t?.trade_name].join(' '));   // overdue tenants on a PAY IMMEDIATELY SOA: Squeeze Spot, Andrei's Billiards (Francis)
+const soaFollow = t => /squeeze|andrei|ashcol/i.test([t?.tenant_name, t?.trade_name].join(' '));   // overdue tenants on a PAY IMMEDIATELY SOA: Squeeze Spot, Andrei's Billiards (Francis), Ashcol
+const isAshcol = t => /ashcol/i.test([t?.tenant_name, t?.trade_name].join(' '));
 const perOf = (t, P) => P;   // the SOA page's Due date picks the bill: Dec 16 = the December bill (due Dec 1 for tenants due on the 1st), Jan 1 = the January bill
 const SOA_UTIL_FROM = () => S.soa_util_from || '2026-10';
 // unpaid utilities for tenant t up to month m, split into this month and earlier
@@ -1828,6 +1848,7 @@ function soaUtil(t, m, thru, withMeralco){
   return { cur, past, curTotal: sum(cur), pastTotal: sum(past), by: k => sum(cur.filter(r => r[2] === k)) };
 }
 function computeBill(t, period, inp){
+  t = btMonth(t, period);
   // The SOA only bills what's paid by bank transfer: rent paid by check and CUSA "with rent" stay on the PDC
   const mode = t.cusa_mode || 'Per sqm';
   const cusaFull = noCusa(t) ? 0 : mode === 'Fixed' ? num(t.cusa_value) : r2(num(t.area_sqm) * (num(t.cusa_value) || num(set('cusa_rate'))));
@@ -1983,8 +2004,8 @@ function rCollectibles(m){
   let tr = 0, tc = 0, tp = 0, tb = 0;
   const income = [], coll = [];
   ST = { pdc:{}, bt:{}, pdcAmt:{}, btAmt:{}, btLeft:{}, pdcPaid:0, btPaid:0 };
-  all.forEach(t => {
-    const rent = num(t.monthly_rent), cusa = cusaOf(t), parts = soaParts(t, cusa);
+  all.forEach(t0 => {
+    const t = btMonth(t0, m), rent = num(t.monthly_rent), cusa = cusaOf(t), parts = soaParts(t, cusa);
     const rentNow = rentMonths(t) === 1 ? rent : 0;   // bi-annual / annual rent is paid in advance — not a monthly collection
     const pdc = isCheck(t.rent_payment || t.payment_mode) ? rentNow + (t.cusa_payment === 'Combined with rent' ? cusa : 0) : 0;
     const bt = (parts.includes('Rent') ? rentNow : 0) + (parts.includes('CUSA') ? cusa : 0);
@@ -3567,7 +3588,7 @@ async function saveBills(silent, only){
   const rows = soaList().filter(t => !only || t.id === only).map(t => {
     const Pt = perOf(t, P), c = computeBill(t, Pt, inputsFor(t.id)), g = grid[t.id] || {};
     const b = DB.Bills.find(x => x.tenant_id === t.id && x.period === Pt);
-    const sent = b && b.sent_at, tDue = soaFollow(t) ? dayOf(Pt, 1) : sent && b.due_date || dd;   // the Due date picked on the page; a SOA already sent keeps its dates; Squeeze and Andrei's count from the 1st
+    const sent = b && b.sent_at, tDue = soaFollow(t) ? dayOf(Pt, num(t.due_day) || 1) : sent && b.due_date || dd;   // the Due date picked on the page; a SOA already sent keeps its dates; Squeeze, Andrei's and Ashcol count from their own due day
     const row = { ...(b||{}), tenant_id:t.id, period:Pt, bill_date: sent && b.bill_date || bd, due_date:tDue,
       rent:c.rent, rent_vat:c.rent_vat, cusa:c.cusa,
       water_prev:g.water_prev??'', water_curr:g.water_curr??'', water_rate:c.water_rate, water_amt:c.water_amt,
@@ -3577,7 +3598,7 @@ async function saveBills(silent, only){
     // automatic penalty (tenant's %) on every unpaid past-due line; a % typed on the SOA wins; fixed once the SOA is sent
     const typed = b && b.penalty_pct !== '' && b.penalty_pct != null;
     const pct = typed ? num(b.penalty_pct) : num(t.penalty_pct);
-    const later = num(t.penalty_grace) > 0 && penLate(t, tDue);   // grace-period penalty starts after the SOA was sent, and stays once charged (type 0 on the SOA to waive it)
+    const later = soaFollow(t) && penLate(t, tDue);   // a late penalty starts after the SOA was sent, and stays once charged (type 0 on the SOA to waive it)
     if (pct > 0 && (!(b && b.sent_at) || later)) {
       const pen = Math.max(later && b ? num(b.penalty) : 0, r2(penaltyBase({ ...row, penalty: 0, total: r2(c.total - c.penalty) }) * pct / 100));
       Object.assign(row, { penalty_pct: pct, penalty: pen, total: r2(c.total - c.penalty + pen) });
@@ -3640,7 +3661,7 @@ const dmy = d => { if (!d) return ''; if (!/^\d{4}-\d{2}-\d{2}/.test(d)) return 
 // the bill with its late penalty worked out as of today (tenants with grace days)
 function soaPenNow(t, q){
   const pct = q.penalty_pct !== '' && q.penalty_pct != null ? num(q.penalty_pct) : num(t.penalty_pct);
-  if (pct > 0 && num(t.penalty_grace) && penLate(t, q.due_date)) { const pen = Math.max(num(q.penalty), r2(penaltyBase(q) * pct / 100)); q = { ...q, penalty_pct: pct, penalty: pen, total: r2(num(q.total) - num(q.penalty) + pen) }; }
+  if (pct > 0 && penLate(t, q.due_date)) { const pen = Math.max(num(q.penalty), r2(penaltyBase(q) * pct / 100)); q = { ...q, penalty_pct: pct, penalty: pen, total: r2(num(q.total) - num(q.penalty) + pen) }; }
   return q;
 }
 // Squeeze Spot: what is still unpaid on the previous SOA (rent, CUSA, penalty) is carried to the next one by itself.
@@ -3717,9 +3738,11 @@ function soaRows(bill, noSheetPD){
   const late = penLate(t, bill.due_date);
   rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) && !(num(t.penalty_grace) && /^PAST DUE/i.test(String(r[0])))) r.od = true; else if (num(t.penalty_grace)) r.od = false; });   // with grace days: one penalty per SOA, on its own due date, so carried-over items are not charged twice
   const penRows = rows.filter(r => /^PENALTY\b/i.test(String(r[0]))); if (penRows.length) rows.push(...penRows.map(r => rows.splice(rows.indexOf(r), 1)[0]));   // penalty goes last
+  if (isAshcol(t)) rows.forEach(r => { if (r.pay?.type !== 'rent') r.od = false; });   // Ashcol: the penalty is on rent & CUSA only
   if (late && soaFollow(t)) {   // the whole SOA is overdue: every line reads as past due
     const notDue = r => { const e = r.pay?.type === 'elec' && DB.ElecBills.find(x => x.id === r.pay.id), mt = e && byId('Meters', e.meter_id), P = e && DB.ElecPeriods.find(x => x.id === (utilOf(mt || {}) === 'Primewater' ? 'PW-' : '') + e.period); return !!(P && P.due_date && String(P.due_date).slice(0, 10) >= today()); };   // a utility bill whose own due date has not passed
     rows.forEach(r => { if (notDue(r)) { r.od = false; r.notDue = true; } else if (r[1] > 0 && !/^(PENALTY|PAST DUE)\b/i.test(String(r[0]))) r[0] = 'PAST DUE: ' + r[0]; });
+    if (isAshcol(t)) for (let i = rows.length - 1; i >= 0; i--) if (rows[i].notDue) rows.splice(i, 1);   // utilities not yet due stay on their own invoice
     const rank = r => /^PENALTY/i.test(r[0]) ? 4 : r.notDue ? 3 : r.pay?.type === 'waste' ? 2 : r.pay?.type === 'elec' ? 1 : 0; rows.sort((a, b) => rank(a) - rank(b));
     const pen = scope.has('PENALTY'); scope.clear(); if (rows.some(r => /^PAST DUE/i.test(r[0]))) scope.add('PAST DUE'); if (pen) scope.add('PENALTY'); rows.filter(r => r.notDue).forEach(r => scope.add(/^PRIMEWATER/i.test(r[0]) ? 'PRIMEWATER' : 'MERALCO'));
   }
