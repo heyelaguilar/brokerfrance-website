@@ -3853,13 +3853,13 @@ function soaEffBill(b){
   const x = e ? { ...r, bill_date: e.bill_date || r.bill_date, due_date: e.due_date || b.due_date } : r;
   return over && x.due_date === b.due_date ? { ...x, due_text: 'PAY IMMEDIATELY' } : x;
 }
-// Andrei's: overdue rent & CUSA of a month on one line, and overdue Meralco of the same due date on one line (Record payment still lists each item)
+// Andrei's: overdue rent & CUSA of a month on one line, and Meralco of the same due date on one line (Record payment still lists each item)
 function soaMerge(rows){
   const out = [], at = {};
   rows.forEach(r => {
-    const d = String(r[0]), rc = /^PAST DUE: (RENT|CUSA) (\([A-Z]{3} \d{4}\))$/i.exec(d), me = /^PAST DUE: MERALCO\b.*?(\([A-Z]{3} \d{1,2}, \d{4}.*\))$/i.exec(d);
-    const k = rc ? 'R' + rc[2] : me ? 'M' + me[1] : '';
-    if (k && at[k]) { const x = at[k]; x[0] = rc ? `PAST DUE: RENT & CUSA ${rc[2]}` : `PAST DUE: MERALCO ${me[1]}`; x[1] = r2(x[1] + r[1]); return; }
+    const d = String(r[0]), rc = /^PAST DUE: (RENT|CUSA) (\([A-Z]{3} \d{4}\))$/i.exec(d), me = /^(PAST DUE: )?MERALCO\b.*?(\([A-Z]{3} \d{1,2}, \d{4}.*\))$/i.exec(d);
+    const k = rc ? 'R' + rc[2] : me ? 'M' + me[2] : '';
+    if (k && at[k]) { const x = at[k]; x[0] = rc ? `PAST DUE: RENT & CUSA ${rc[2]}` : `${me[1] || ''}MERALCO ${me[2]}`; x[1] = r2(x[1] + r[1]); return; }
     const c = Object.assign([...r], r); out.push(c); if (k) at[k] = c;
   });
   return out;
