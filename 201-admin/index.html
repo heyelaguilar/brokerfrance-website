@@ -1326,6 +1326,19 @@ async function meralcoNovReading(){
     await save('Settings', { id:'mig_mer_nov_reading', value: new Date().toISOString() }); S.mig_mer_nov_reading = '1';
   } catch(e){ console.error('meralco nov reading failed', e); }
 }
+// Andrei's meters: Billiards first, then Drinks; "Press" is now "(3)"
+async function andreiMeters(){
+  if (DEMO || S.mig_andrei_meters) return;
+  try {
+    const t = DB.Tenants.find(x => /andrei/i.test([x.tenant_name, x.trade_name].join(' ')));
+    const ms = t ? DB.Meters.filter(m => m.tenant_id === t.id && utilOf(m) === 'Meralco') : [], by = l => ms.find(m => String(m.label).trim().toLowerCase() === l);
+    const d = by('drinks'), b = by('billiards'), p = by('press'), rows = [];
+    if (d && b && num(d.sort) < num(b.sort)) rows.push({ ...d, sort: b.sort }, { ...b, sort: d.sort });
+    if (p) rows.push({ ...p, label: '(3)' });
+    await saveMany('Meters', rows);
+    await save('Settings', { id:'mig_andrei_meters', value: new Date().toISOString() }); S.mig_andrei_meters = '1';
+  } catch(e){ console.error('andrei meters failed', e); }
+}
 async function v52MeralcoFixPaid(){
   if (DEMO || S.mig_v52_mer_fix_paid) return;
   try {
@@ -1651,6 +1664,7 @@ async function reload(){
     await v52MeralcoPart();
     await v52MeralcoFixPaid();
     await meralcoNovReading();
+    await andreiMeters();
     await akmasArrears();
     await autoFixedBills();
     await wasteFees();
@@ -1747,7 +1761,7 @@ function soaUtil(t, m, thru, withMeralco){
   const M = same ? m : (thru || utilThruDefault(m, t)), ME = same ? m : withMeralco ? monthsBack(m, 1) : M;   // Meralco can run a month later when asked
   const cur = [], past = [], from = same ? m : SOA_UTIL_FROM();
   const kwh = v => num(v).toLocaleString('en-PH', { maximumFractionDigits: 2 });
-  DB.Meters.filter(mt => mt.tenant_id === t.id && mt.type !== 'Building').forEach(mt => {
+  DB.Meters.filter(mt => mt.tenant_id === t.id && mt.type !== 'Building').sort((a, b) => num(a.sort) - num(b.sort)).forEach(mt => {
     const u = utilOf(mt), unit = u === 'Primewater' ? 'cu.m' : 'kWh', name = u === 'Primewater' ? 'Primewater' : 'Meralco';
     const nowM = new Date().toISOString().slice(0, 7), fixed = /fixed/i.test(mt.notes || '');
     // fixed monthly water (e.g. JED ₱500) is known ahead, so the SOA for that month already carries it
@@ -2070,6 +2084,7 @@ let elGrid = {};   // meter_id → { curr, amount_override }
 const elMonthPrev = m => prevMonth(m);
 const meterName = mt => mt.payer || tName(mt.tenant_id) || mt.label || '—';
 const meterLabel = mt => mt.label && mt.label !== meterName(mt) ? mt.label : '';
+const meterSuffix = mt => { const l = meterLabel(mt); return !l ? '' : (/^\(/.test(l) ? ' ' : ' - ') + l; };   // "(3)" reads as Andrei's Billiards (3)
 let UTIL = 'Meralco';
 const UNIT = () => UTIL === 'Meralco' ? 'kWh' : 'cu.m';
 const utilOf = mt => mt.utility || 'Meralco';
@@ -2326,7 +2341,7 @@ function elSheet(per, rate, tenantM, bldgM){
   const arrears = mt => r2(DB.ElecBills.filter(b => b.meter_id === mt.id && b.period < per && b.period >= SOA_UTIL_FROM() && b.status !== 'Paid').reduce((x, b) => x + Math.max(0, (num(b.amount_override) || num(b.amount)) - num(b.paid_amount)), 0));
   const lines = tenantM.map(mt => ({ mt, c: elCalc(mt, per, rate) })), bl = bldgM.map(mt => ({ mt, c: elCalc(mt, per, rate) }));
   const key = mt => mt.tenant_id || mt.payer || mt.id;
-  const name = mt => esc(meterName(mt)) + (meterLabel(mt) && !String(mt.unit).includes(meterLabel(mt)) ? ' - ' + esc(meterLabel(mt)) : '');
+  const name = mt => esc(meterName(mt)) + (meterLabel(mt) && !String(mt.unit).includes(meterLabel(mt)) ? esc(meterSuffix(mt)) : '');
   const reads = ({ mt, c }) => {
     const off = c.ov !== '' && c.ov != null && c.usage != null && num(rate) && Math.abs(r2(c.usage * num(rate)) - c.amount) > 1;   // typed amount does not match the readings
     return `<td class="c">${esc(mt.unit)}</td><td>${name(mt)}</td><td class="num"${c.b && c.b.needs_reading === 'Yes' ? ' style="color:#E02020" title="Needs actual reading"' : ''}>${n1(c.curr)}</td><td class="num">${n1(c.prev)}</td><td class="num"${off ? ` style="color:#E02020" title="Amount due was typed in: ${n1(c.usage)} x ${n2(num(rate))} = ${n2(c.usage * num(rate))}"` : ''}>${n1(c.usage)}</td><td class="num">${rate ? n2(num(rate)) : ''}</td>`; };
@@ -2494,7 +2509,7 @@ function elInvHTML(D){
   <div style="display:flex;justify-content:space-between;margin-top:40px"><div>${esc(D.t.floor || D.ms[0].unit || '')}<div style="font-weight:700;font-size:16px;margin-top:2px">${esc(D.name)}</div></div><div style="text-align:right">Bill Date<div style="font-weight:700;font-size:16px;margin-top:2px">${d(D.P.billing_date)}</div></div></div>
   <div style="display:flex;justify-content:space-between;margin-top:42px"><div>Billing Period<div style="font-weight:700;font-size:16px;margin-top:2px">${esc(per || '—')}</div></div><div style="text-align:right">Due Date<div style="font-weight:700;font-size:16px;margin-top:2px">${d(D.P.due_date)}</div></div></div>
   <table style="width:100%;border-collapse:collapse;margin-top:34px;font-size:15px"><tr><th style="${th};width:30%"></th><th style="${th}">Current</th><th style="${th}">Previous</th><th style="${th}">Usage</th><th style="${th}">per${esc(UNIT())}</th><th style="${th}">Amount Due</th></tr>
-  ${D.lines.map(({ mt, c }) => `<tr><td style="${td}">${esc(meterName(mt))}${meterLabel(mt) ? ' - ' + esc(meterLabel(mt)) : ''}</td><td style="${td};text-align:center;font-weight:700">${n1(c.curr)}</td><td style="${td};text-align:center;font-weight:700">${n1(c.prev)}</td><td style="${td};text-align:center;font-weight:700">${n1(c.usage)}</td><td style="${td};text-align:center;font-weight:700">${c.ov !== '' && c.ov != null ? 'fixed' : n2(D.rate)}</td><td style="${td};text-align:right;font-weight:700">${n2(c.amount)}</td></tr>`).join('')}</table>
+  ${D.lines.map(({ mt, c }) => `<tr><td style="${td}">${esc(meterName(mt) + meterSuffix(mt))}</td><td style="${td};text-align:center;font-weight:700">${n1(c.curr)}</td><td style="${td};text-align:center;font-weight:700">${n1(c.prev)}</td><td style="${td};text-align:center;font-weight:700">${n1(c.usage)}</td><td style="${td};text-align:center;font-weight:700">${c.ov !== '' && c.ov != null ? 'fixed' : n2(D.rate)}</td><td style="${td};text-align:right;font-weight:700">${n2(c.amount)}</td></tr>`).join('')}</table>
   <div style="background:#E6F0DE;margin-top:22px;padding:6px 6px;display:grid;grid-template-columns:1fr 150px 150px 150px;align-items:end">
     <div><b style="font-size:16px">Rate Computation</b><div>201 Brookland Bill</div></div>
     <div style="text-align:center">Total Usage<div style="font-weight:700">${D.P.meralco_kwh ? num(D.P.meralco_kwh).toLocaleString('en-PH') : '—'}</div></div>
