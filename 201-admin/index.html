@@ -625,11 +625,10 @@ const FORMS = {
     ['type','Billed to','select',['Tenant','Building']],['sort','Order in list','number'],
     ['active','Active','select',['Yes','No']],['notes','Notes','textarea',null,1]]},
   Payables: { title:'Bill', fields:[
-    ['category','Bill','select',['Meralco','Primewater','Waste hauler','Construction / Renovation','Other']],['payee','Payee / provider','text'],
-    ['billing_period','Billing period','text'],['account_no','Account no.','text'],
+    ['category','Bill','select',['Meralco','Primewater','Waste hauler','Bedoo Internet','Construction','Others']],['payee','Payee','text'],
+    ['billing_period','Billing period / Remarks','text',null,1],
     ['bill_date','Bill date','date'],['due_date','Due date','date'],
-    ['amount','Amount due (₱)','number'],['bill_url','Copy of the bill (optional)','proof',null,1],
-    ['notes','Notes','textarea',null,1]]},
+    ['amount','Amount (₱)','number'],['bill_url','Copy of the bill (optional)','proof',null,1]]},
   PDCs: { title:'Check', fields:[
     ['tenant_id','Tenant','ref','Tenants'],['bank','Bank','text'],
     ['check_no','Check no.','text'],['amount','Amount (₱)','number'],
@@ -2795,7 +2794,8 @@ async function elUnpay(id){
 }
 
 // ── Bills Payable (Brookland's own bills) ───────────────
-const PB_CATS = ['Meralco','Primewater','Waste hauler','Construction / Renovation','Other'];
+const PB_CATS = ['Meralco','Primewater','Waste hauler','Bedoo Internet','Construction','Others'];
+const PB_OLD = { 'Construction / Renovation': 'Construction', 'Other': 'Others' };   // earlier names
 const PAY_FROM = ['Security Bank (BVI)','GCash (MFRG)','Cash','Check'];
 const pbOverdue = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date < today());
 const pbDueSoon = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date >= today() && b.due_date <= addDays(today(), 5));
@@ -3231,6 +3231,7 @@ async function dsReimburseSave(){
 async function dsUnreimburse(id){ const d = DB.Disbursements.find(x => x.id === id); try { await save('Disbursements', { ...d, status: 'To reimburse', reimbursed_date: '', reimbursed_ref: '', reimbursed_proof: '' }); closeForm(); render(); } catch(e){ toast(e.message); } }
 
 function rPayables(){
+  DB.Payables.forEach(b => { if (PB_OLD[b.category]) b.category = PB_OLD[b.category]; });
   const mo = $('f-pb-month'); if (!mo.value) mo.value = thisMonth();
   if (!$('f-pb-cat').options.length) $('f-pb-cat').innerHTML = opts(PB_CATS, null, 'All bills');
   const m = mo.value, cat = $('f-pb-cat').value;
@@ -3240,7 +3241,7 @@ function rPayables(){
   const od = pbOverdue();
   $('pb-kpis').innerHTML = [['Total bills', peso(tot), '', ''], ['Paid', peso(paid), '', paid && paid >= tot ? 'good' : ''], ['Unpaid', peso(Math.max(0, tot - paid)), '', tot - paid > 0 ? 'bad' : 'good'], ['Overdue', peso(od.reduce((x,b) => x + num(b.amount), 0)), '', od.length ? 'bad' : 'good']]
     .map(([l,v,s,c]) => `<div class="card kpi ${c}"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${esc(s)}</div></div>`).join('');
-  $('pb-wrap').innerHTML = list.length ? `<table class="condensed el-view"><tr><th>Due date</th><th>Bill</th><th>Billing period</th><th class="num">Amount</th><th>Bill copy</th><th>Paid</th><th>From</th><th>Proof</th></tr>${list.map(b => {
+  $('pb-wrap').innerHTML = list.length ? `<table class="condensed el-view"><tr><th>Due date</th><th>Bill</th><th>Billing period / Remarks</th><th class="num">Amount</th><th>Bill copy</th><th>Paid</th><th>From</th><th>Proof</th></tr>${list.map(b => {
       const paidB = b.status === 'Paid', late = !paidB && b.due_date < today();
       return `<tr class="click" onclick="openForm('Payables','${b.id}')"><td style="white-space:nowrap;${late ? 'color:var(--red);font-weight:800' : ''}">${fmtDate(b.due_date)}</td><td><b>${esc(b.category)}</b>${b.payee && b.payee !== b.category ? ` <span class="muted">${esc(b.payee)}</span>` : ''}</td><td class="muted">${esc(b.billing_period)}</td><td class="num"><b>${peso(b.amount).slice(1)}</b></td><td>${proofThumb(b.bill_url)}</td>
         <td style="white-space:nowrap">${paidB ? `<a href="#" style="color:var(--ink);text-decoration:none" onclick="event.stopPropagation();pbPay('${b.id}');return false" title="Edit payment">${fmtDate(b.paid_date)}</a>` : `<button class="btn sm" onclick="event.stopPropagation();pbPay('${b.id}')">Mark paid</button>`}</td>
@@ -4370,6 +4371,11 @@ function openForm(t, id, preset){
   $('m-foot').innerHTML = `<div class="left">${extra.join('')}</div><button class="btn ghost" onclick="closeForm()">Cancel</button><button class="btn" id="m-save" onclick="submitForm()">Save</button>`;
   $('ovl').classList.add('on');
   wireProofZone();
+  if (t === 'Payables') {   // utilities: payee fills in by itself; a typed payee is kept
+    const c = $('m-body').querySelector('[name=category]'), p = $('m-body').querySelector('[name=payee]'), auto = { 'Meralco':'Meralco', 'Primewater':'Primewater', 'Bedoo Internet':'Bedoo' };
+    const fill = () => { if (!p.value.trim() || Object.values(auto).includes(p.value.trim())) p.value = auto[c.value] || ''; };
+    c.onchange = fill; if (!id) fill();
+  }
 }
 function defaults(t){ return ({ Tenants:{status:'Active', rent_vat:'No', rent_frequency:'Monthly', soa_status:'Send', cusa_mode:'Per sqm', floor:'Ground Floor'}, Payments:{date:today(), method:'Bank transfer', applies_to:'Rent & CUSA'}, Payables:{category:'Meralco', status:'Unpaid'}, Meters:{type:'Tenant', active:'Yes'}, PDCs:{status:'On hand'} })[t]; }
 // Proof thumbnail (click to enlarge) and lightbox
@@ -4469,6 +4475,7 @@ async function submitForm(){
       row.payment_id = pay.id;
     }
     await save(t, row);
+    if (t === 'Payables' && String(row.due_date).slice(0, 7) > $('f-pb-month').value) $('f-pb-month').value = String(row.due_date).slice(0, 7);   // show the bill just added
     closeForm(); $('f-pay-tenant').innerHTML = ''; $('f-pdc-tenant').innerHTML = ''; $('f-pdc-status').innerHTML = ''; $('r-bill-date').dataset.p = '';
     render(); toast('Saved');
   } catch(e){ btn.disabled = false; btn.textContent = 'Save'; toast('Save failed: ' + e.message); }
