@@ -2467,9 +2467,55 @@ function elInvoice(ids){
   $('modal').classList.add('wide'); $('m-body').className = 'body one';
   $('m-title').textContent = `${UTIL} invoice · ${D.name} · ${fmtMonth(D.per)}`;
   const miss = D.lines.filter(y => !elPhotos(y.c.b).length).map(y => meterLabel(y.mt) || y.mt.unit);
-  $('m-body').innerHTML = `${miss.length || !D.bill ? `<div class="muted" style="margin-bottom:6px">${miss.length ? `<b style="color:var(--amber)">No meter photo:</b> ${esc(miss.join(', '))}. ` : ''}${!D.bill ? `<b style="color:var(--amber)">No ${UTIL} bill uploaded</b> for ${fmtMonth(D.per)} (add it in the history table below).` : ''}</div>` : ''}<div class="soa-wrap" style="overflow:auto"><div style="width:794px;margin:0 auto;box-shadow:0 1px 6px rgba(0,0,0,.15)">${elInvHTML(D)}</div></div>`;
-  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="elInvSave('pdf',this)">PDF</button><button class="btn ghost" onclick="elInvSave('jpg',this)">JPG</button><button class="btn ghost" onclick="elInvSave('copy',this)">Copy image</button></div><button class="btn ghost" onclick="closeForm()">Close</button>`;
+  $('m-body').innerHTML = `${miss.length || !D.bill ? `<div class="muted" style="margin-bottom:6px">${miss.length ? `<b style="color:var(--amber)">No meter photo:</b> ${esc(miss.join(', '))}. ` : ''}${!D.bill ? `<b style="color:var(--amber)">No ${UTIL} bill uploaded</b> for ${fmtMonth(D.per)} (add it in the history table below).` : ''}</div>` : ''}<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:700;color:var(--ink3)">Viber name <input id="elinv-viber" value="${esc(elInvViber(D))}" placeholder="e.g. Doc @Maxie" style="width:220px" onchange="elInvViberSave(this.value)"></label><div class="soa-wrap" style="overflow:auto"><div style="width:794px;margin:0 auto;box-shadow:0 1px 6px rgba(0,0,0,.15)">${elInvHTML(D)}</div></div>`;
+  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="elInvSave('pdf',this)">PDF</button><button class="btn ghost" onclick="elInvSave('jpg',this)">JPG</button><button class="btn ghost" onclick="elInvSave('copy',this)">Copy image</button><button class="btn ghost" onclick="elInvCopyText('email')">Copy email text</button><button class="btn ghost" onclick="elInvCopyText('viber')">Copy Viber text</button></div><button class="btn ghost" onclick="closeForm()">Close</button>`;
   $('ovl').classList.add('on');
+}
+// Ready-to-paste messages that go with the invoice (email body, Viber). The Viber name is remembered per tenant in Settings.
+const viberNames = () => { try { return JSON.parse(S.viber_names || '{}') || {}; } catch(e){ return {}; } };
+const elInvKey = D => D.ms[0].tenant_id || D.ms[0].payer || D.ms[0].id;
+const elInvViber = D => viberNames()[elInvKey(D)] ?? D.t.contact_person ?? '';
+async function elInvViberSave(v){
+  const k = elInvKey(elInvData(elInvIds)), m = { ...viberNames(), [k]: v.trim() };
+  S.viber_names = JSON.stringify(m);
+  try { await save('Settings', { id: 'viber_names', value: S.viber_names }); } catch(e){ toast('Name not saved: ' + e.message); }
+}
+function elInvText(kind, D, name){
+  const due = D.P.due_date;
+  if (kind === 'email') return `Dear Tenant,
+
+Good day.
+
+Please find attached the ${UTIL} billing invoice for your reference and payment.
+
+We kindly request that you settle your account on or before ${fmtDate(due)} with payment details indicated for your reference.
+
+To help us monitor your payment, kindly send us your proof of payment after settlement.
+
+Thank you.
+
+Best regards,
+Ella Aguilar`;
+  return `Good day${name ? ' ' + name : ''}
+
+${UTIL.toUpperCase()} BILL
+
+DUE DATE: ${dmy(due).toUpperCase()}
+AMOUNT DUE: ${num(D.total).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+
+PAYMENT INSTRUCTIONS
+
+Please ensure that all payments are deposited or transferred only to the account specified below.
+
+Bank: SECURITY BANK
+Account Name: BROOKLAND VENTURES, INC.
+Account Number: 0000054207660`;
+}
+async function elInvCopyText(kind){
+  const D = elInvData(elInvIds);
+  if (!D.P.due_date) return toast(`Set the ${UTIL} due date for ${fmtMonth(D.per)} first`);
+  try { await navigator.clipboard.writeText(elInvText(kind, D, ($('elinv-viber')?.value || '').trim())); toast(kind === 'email' ? 'Email text copied' : 'Viber text copied'); }
+  catch(e){ toast('Could not copy'); }
 }
 async function elInvCanvas(){
   const h2c = await loadH2C(), D = elInvData(elInvIds);
