@@ -198,6 +198,22 @@ a.attach{font-size:12px;font-weight:700;color:var(--amber)}
 .el-view td{padding:6px 12px;vertical-align:middle;font-size:13.5px}
 .el-view img.thumb{width:30px;height:30px}
 #el-hist img.thumb{width:30px;height:30px}
+.el-sheet{overflow-x:auto;color:#000}
+.el-sheet .sheet-ttl{background:#F4A03A;color:#fff;font-weight:700;padding:7px 10px;font-family:Arial,Helvetica,sans-serif;font-size:14px}
+.el-sheet .top{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;padding:14px 10px}
+.el-sheet table{width:100%;border-collapse:collapse}.el-sheet .info,.el-sheet .box{width:auto}
+#app .el-sheet td,#app .el-sheet th{padding:4px 8px!important;color:#000;height:auto}
+#app .el-sheet .info td{border:0!important;padding:2px 24px 2px 0!important}
+#app .el-sheet .box :is(td,th),#app .el-sheet .grid :is(td,th){border:1px solid #000!important}
+#app .el-sheet .box th{text-align:center!important;background:#fff}#app .el-sheet .box td{min-width:90px}
+#app .el-sheet .grid th{background:#DCE9D5!important;text-align:center!important}
+#app .el-sheet .grid .c{text-align:center}
+#app .el-sheet .grid .tot td{border-top:2px solid #000!important;border-bottom:2px solid #000!important}
+#app .el-sheet .grid .gap td{border-left:0!important;border-right:0!important;height:14px}
+.el-sheet tr:hover td{background-color:inherit}
+.el-sheet .btn.sm{padding:1px 8px!important;min-height:0!important}
+.el-sheet .paid{color:var(--green-d);font-weight:700}
+.el-sheet .key{padding:8px 10px;font-size:12px}.el-sheet .key i{display:inline-block;width:12px;height:12px;border:1px solid #000;vertical-align:-2px;margin:0 5px 0 10px}.el-sheet .key i:first-child{margin-left:0}
 .el-view .meters{font-size:12px;color:var(--ink4);margin-top:2px}
 .el-view .paid{color:var(--green-d);font-weight:800}
 .el-view .warn{color:var(--amber);font-size:12px;font-weight:700}
@@ -2234,7 +2250,7 @@ function elHistoryMeralco(){
         <tr style="background:var(--green-l)"><td><b>Meralco bill</b></td><td></td><td class="num"><b>${f(b)}</b></td><td class="num"><b>100%</b></td></tr>
         ${(() => { const d = r2(bd.reduce((x, r) => x + num(r[2]), 0) - b); return Math.abs(d) > 1 ? `<tr><td colspan="4" style="color:var(--red);font-size:12px">⚠ The lines add up to ${f(b + d)} — ${f(Math.abs(d))} ${d > 0 ? 'more' : 'less'} than the bill. Check the sheet.</td></tr>` : ''; })()}</table></td></tr>` : '';
       return `<tr${bd.length ? ` style="cursor:pointer" onclick="elToggleMonth('${p.m}')" title="Show breakdown"` : ''}><td>${bd.length ? `<span class="muted" style="display:inline-block;width:14px">${open ? '▾' : '▸'}</span>` : '<span style="display:inline-block;width:14px"></span>'}${fmtMonth(p.m)}</td><td class="num">${num(p.meralco_kwh) ? num(p.meralco_kwh).toLocaleString('en-PH') : '—'}</td><td class="num">${num(p.rate) ? num(p.rate).toFixed(2) : '—'}</td><td class="num">${b ? f(b) : '<span style="color:var(--red)">⚠ check amount</span>'}</td><td class="num">${b && hasV ? f(b - v) : '—'}</td>
-        <td class="num"><b>${!hasV ? '—' : v < 0 ? `<span style="color:var(--green-d)">−${f(-v)}</span><div class="muted" style="font-size:11px;font-weight:400">surplus</div>` : f(v)}</b>${num(p.bvi_incl) ? `<div class="muted" style="font-size:11px">incl. ${esc(p.bvi_incl_label || 'Bedoo')} ${f(num(p.bvi_incl))}</div>` : ''}</td><td class="num">${b && hasV ? (v / b * 100).toFixed(2) + '%' : ''}</td><td onclick="event.stopPropagation()">${p.bill_url ? proofThumb(p.bill_url) + ` <a href="#" class="muted" style="font-size:11px" onclick="elBillFile('${p.m}');return false">change</a>` : proofThumb('', `elBillFile('${p.m}')`)}</td></tr>` + detail; }).join('')}
+        <td class="num"><b>${!hasV ? '—' : v < 0 ? `<span style="color:var(--green-d)">−${f(-v)}</span><div class="muted" style="font-size:11px;font-weight:400">surplus</div>` : f(v)}</b>${num(p.bvi_incl) ? `<div class="muted" style="font-size:11px">incl. ${esc(p.bvi_incl_label || 'Bedoo')} ${f(num(p.bvi_incl))}</div>` : ''}</td><td class="num">${b && hasV ? (v / b * 100).toFixed(2) + '%' : ''}</td><td onclick="event.stopPropagation()">${p.bill_url ? `<a href="#" onclick="openProof('${esc(p.bill_url)}');return false">view</a>` + ` <a href="#" class="muted" style="font-size:11px" onclick="elBillFile('${p.m}');return false">change</a>` : proofThumb('', `elBillFile('${p.m}')`)}</td></tr>` + detail; }).join('')}
     <tr style="background:var(--green-l)"><td><b>Total</b> <span class="muted">${ok.length} months</span></td><td class="num"><b>${tk.toLocaleString('en-PH')}</b></td><td class="num"><b>${tk ? (tbk / tk).toFixed(2) : ''}</b></td><td class="num"><b>${f(tb)}</b></td><td class="num"><b>${f(tb - tv)}</b></td><td class="num"><b>${f(tv)}</b>${ti ? `<div class="muted" style="font-size:11px">incl. Bedoo ${f(ti)}</div>` : ''}</td><td class="num"><b>${tb ? (tv / tb * 100).toFixed(2) + '%' : ''}</b></td><td></td></tr>
     <tr><td class="muted">Average / month</td><td class="num">${nk ? Math.round(tk / nk).toLocaleString('en-PH') : ''}</td><td></td><td class="num">${ok.length ? f(tb / ok.length) : ''}</td><td class="num">${ok.length ? f((tb - tv) / ok.length) : ''}</td><td class="num"><b>${ok.length ? f(tv / ok.length) : ''}</b></td><td></td><td></td></tr></table></div>`;
 }
@@ -2275,6 +2291,7 @@ function rMeralco(){
   // summary line + view/edit switch
   const kwh = num(P.meralco_kwh), tot = num(P.meralco_total);
   $('el-sum').innerHTML = `<span>Billing period <b>${esc(P.billing_period || '—')}</b></span><span>Billed <b>${P.billing_date ? fmtDate(P.billing_date) : '—'}</b></span><span>Due <b>${P.due_date ? fmtDate(P.due_date) : '—'}</b></span><span>Rate <b>${rate ? '₱' + num(rate).toFixed(2) + '/' + UNIT() : '—'}</b></span><span>${UTIL} bill <b>${tot ? peso(tot) : '—'}</b>${kwh ? ` (${kwh.toLocaleString()} ${UNIT()})` : ''}</span>`;
+  $('el-sum').style.display = UTIL === 'Meralco' && !elEdit ? 'none' : '';   // already on top of the sheet view
   $('el-head').style.display = elEdit ? '' : 'none'; $('btn-el-save').style.display = elEdit ? '' : 'none'; $('btn-el-mode').textContent = elEdit ? 'Done' : 'Enter readings';
   if (!elEdit) { elView(per, rate, tenantM, bldgM); elUpdateAll(); $('el-wrap').style.display = UTIL === 'Primewater' ? 'none' : ''; if (UTIL === 'Primewater') elHistory(); return; }
   const row = mt => {
@@ -2302,7 +2319,41 @@ function rMeralco(){
 }
 let elEdit = false;
 function elToggle(){ elEdit = !elEdit; if (!elEdit) elGrid = {}; rMeralco(); }
+// Meralco view = same layout as ELA's sheet: bill details on top, one line per meter, no photos. Yellow = paid, blue = not yet paid.
+function elSheet(per, rate, tenantM, bldgM){
+  const P = DB.ElecPeriods.find(p => p.id === perId(per)) || {};
+  const n1 = v => v === '' || v == null ? '' : num(v).toLocaleString('en-PH', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const n2 = v => (r2(v) < 0 ? '-' : '') + Math.abs(r2(v)).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const span = v => { const [a, b] = perRange(v); return a ? perText(a, b) : String(v || '—'); };
+  const arrears = mt => r2(DB.ElecBills.filter(b => b.meter_id === mt.id && b.period < per && b.period >= SOA_UTIL_FROM() && b.status !== 'Paid').reduce((x, b) => x + Math.max(0, (num(b.amount_override) || num(b.amount)) - num(b.paid_amount)), 0));
+  const lines = tenantM.map(mt => ({ mt, c: elCalc(mt, per, rate) })), bl = bldgM.map(mt => ({ mt, c: elCalc(mt, per, rate) }));
+  const key = mt => mt.tenant_id || mt.payer || mt.id, seen = new Set();
+  const name = mt => esc(meterName(mt)) + (meterLabel(mt) && !String(mt.unit).includes(meterLabel(mt)) ? ' - ' + esc(meterLabel(mt)) : '');
+  const reads = ({ mt, c }) => {
+    const off = c.ov !== '' && c.ov != null && c.usage != null && num(rate) && Math.abs(r2(c.usage * num(rate)) - c.amount) > 1;   // typed amount does not match the readings
+    return `<td class="c">${esc(mt.unit)}</td><td>${name(mt)}</td><td class="num"${c.b && c.b.needs_reading === 'Yes' ? ' style="color:#E02020" title="Needs actual reading"' : ''}>${n1(c.curr)}</td><td class="num">${n1(c.prev)}</td><td class="num"${off ? ` style="color:#E02020" title="Amount due was typed in: ${n1(c.usage)} x ${n2(num(rate))} = ${n2(c.usage * num(rate))}"` : ''}>${n1(c.usage)}</td><td class="num">${rate ? n2(num(rate)) : ''}</td>`; };
+  const rows = lines.map(l => {
+    const { mt, c } = l, b = c.b, paid = b && b.status === 'Paid', first = !seen.has(key(mt)); seen.add(key(mt));
+    const ids = lines.filter(y => key(y.mt) === key(mt)), ar = arrears(mt);
+    const pay = !b ? '' : paid ? `<a href="#" class="paid" style="text-decoration:none" title="${esc(b.paid_to ? 'Paid to ' + b.paid_to : 'Edit payment')}" onclick="elPay('${b.id}');return false">Paid${b.paid_date ? ' ' + dmy(b.paid_date) : ''}</a>${b.proof_url ? ` <a href="#" onclick="openProof('${esc(b.proof_url)}');return false">proof</a>` : ''}`
+      : `<button class="btn sm" onclick="elPay('${b.id}')">Mark paid</button>${num(b.paid_amount) ? ` ${n2(num(b.paid_amount))} paid` : ''}`;
+    const inv = first && ids.some(y => y.c.amount) ? `<button class="btn sm ghost" onclick="elInvoice('${ids.map(y => y.mt.id).join(',')}')">Invoice</button>` : '';
+    return `<tr>${reads(l)}<td class="num" style="background:${!c.amount ? '#fff' : paid ? '#FFFF54' : '#7DFBFD'}">${c.amount ? n2(c.amount) : '-'}</td><td class="num">${ar ? n2(ar) : '-'}</td><td>${pay}</td><td>${inv}</td></tr>`;
+  }).join('');
+  const sum = a => r2(a.reduce((x, y) => x + y.c.amount, 0)), tot = sum(lines), bt = sum(bl), bill = num(P.meralco_total), common = bill ? r2(bill - tot - bt) : num(P.common_amount);
+  $('el-wrap').innerHTML = `<div class="el-sheet"><div class="sheet-ttl">${UTIL.toUpperCase()}</div>
+    <div class="top"><table class="info"><tr><td>Billing Period</td><td>${esc(span(P.billing_period))}</td></tr><tr><td>Tenant's Meter Reading</td><td>${esc(span(P.reading_period))}</td></tr><tr><td>Billing Date</td><td>${P.billing_date ? dmy(P.billing_date) : '—'}</td></tr><tr><td>Due Date</td><td>${P.due_date ? dmy(P.due_date) : '—'}</td></tr></table>
+    <table class="box"><tr><th>Actual KWH</th><th>Rate</th><th>TOTAL BILL</th></tr><tr><td class="num"><b>${num(P.meralco_kwh) ? n2(num(P.meralco_kwh)) : '—'}</b></td><td class="num">${rate ? n2(num(rate)) : '—'}</td><td class="num"><b>${bill ? n2(bill) : '—'}</b></td></tr></table></div>
+    <table class="grid"><tr><th>Unit</th><th>Tenant</th><th>Current</th><th>Previous</th><th>Usage</th><th>perKWH</th><th>Amount Due</th><th>Arrears</th><th>Payment</th><th>Invoice</th></tr>${rows}
+    <tr class="tot"><td colspan="6"><b>Total Collectible</b></td><td class="num"><b id="el-tot"></b></td><td class="num">${(a => a ? n2(a) : '')(r2(tenantM.reduce((x, mt) => x + arrears(mt), 0)))}</td><td colspan="2"></td></tr>
+    <tr class="gap"><td colspan="10"></td></tr>
+    ${bl.map(l => `<tr>${reads(l)}<td class="num">${l.c.amount ? n2(l.c.amount) : '-'}</td><td colspan="3"></td></tr>`).join('')}
+    <tr style="background:#EFEFEF"><td colspan="6">201 Brookland Bldg.</td><td class="num">${n2(common)}</td><td colspan="3"></td></tr>
+    <tr style="background:#FFFF54"><td colspan="6"><b>BVI ${UTIL.toUpperCase()} TOTAL DUE</b></td><td class="num"><b>${n2(bt + common)}</b></td><td colspan="3"></td></tr></table>
+    <div class="key"><i style="background:#FFFF54"></i>Paid <i style="background:#7DFBFD"></i>Not yet paid</div></div>`;
+}
 function elView(per, rate, tenantM, bldgM){
+  if (UTIL === 'Meralco') return elSheet(per, rate, tenantM, bldgM);
   // one row per tenant (their meters combined)
   const groups = [];
   tenantM.forEach(mt => { const k = mt.tenant_id || mt.payer || mt.id; let g = groups.find(x => x.k === k); if (!g) groups.push(g = { k, ms: [] }); g.ms.push(mt); });
