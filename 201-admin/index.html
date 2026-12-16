@@ -1872,7 +1872,8 @@ function computeBill(t, period, inp){
 }
 
 // ───────────────── RENDER ─────────────────
-function render(){ badges(); ({overview:rOverview,billing:rBilling,payments:rPayments,pdcs:rPdcs,tenants:rTenants,emails:rEmails,settings:rSettings,meralco:rMeralco,primewater:rMeralco,waste:rWaste,payables:rPayables,disb:rDisb})[tab](); }
+function render(){
+  whOne6180(); badges(); ({overview:rOverview,billing:rBilling,payments:rPayments,pdcs:rPdcs,tenants:rTenants,emails:rEmails,settings:rSettings,meralco:rMeralco,primewater:rMeralco,waste:rWaste,payables:rPayables,disb:rDisb})[tab](); }
 const pdcWindow = () => addDays(today(), num(set('pdc_remind_days')) || 3);
 const pdcsDue = () => DB.PDCs.filter(p => (p.status||'On hand') === 'On hand' && p.check_date && p.check_date <= pdcWindow());
 const unsentBills = () => { const ids = new Set(soaList().map(t => t.id)); return DB.Bills.filter(b => b.period === thisMonth() && b.status !== 'Sent' && ids.has(b.tenant_id) && !soaHold(tn(b.tenant_id))); };
@@ -2807,6 +2808,16 @@ const whAmt = r => num(r.paid_amount) || num(r.amount);
 const whBills = m => DB.Payables.filter(r => r.category === 'Waste hauler' && whMonth(r) === m);   // also the ones added in Bills Payable
 const WH_TEN = t => /\bv52\b|vault 52|toothlu|smile ?grove|akmas|squeeze/i.test([t.tenant_name, t.trade_name].join(' '));   // the only tenants charged for hauling
 const whMonth = r => (/^PB-WH-(\d{4}-\d{2})$/.exec(r.id) || [])[1] || whPeriod(r.billing_period) || String(r.bill_date || r.due_date || r.paid_date || '').slice(0, 7);
+// The ₱6,180 hauler bill is one bill (October 2026) that was recorded more than once: show it once, with the dates, bill copy and proof of every copy.
+// Only copies saved up to Dec 16, 2026 are folded in; the rows stay in the sheet.
+function whOne6180(){
+  const same = DB.Payables.filter(r => r.category === 'Waste hauler' && Math.abs(whAmt(r) - 6180) < 0.01 && ['2026-10', '2026-11', '2026-12'].includes(whMonth(r)));
+  const main = same.find(r => r.id === 'PB-WH-2026-10') || same[0], dups = same.filter(r => r !== main && String(r.updated || '') < '2026-12-16T09:15');
+  if (!dups.length) return;
+  for (const d of dups) ['bill_date','due_date','paid_date','paid_from','reference','bill_url','proof_url'].forEach(k => { if (!main[k] && d[k]) main[k] = d[k]; });
+  main.billing_period = 'October 2026'; if (dups.some(d => d.status === 'Paid')) main.status = 'Paid';
+  DB.Payables = DB.Payables.filter(r => !dups.includes(r));
+}
 function whRows(){ return DB.Payables.filter(r => r.category === 'Waste hauler').map(r => ({ ...r, m: whMonth(r) })).sort((a, b) => b.m.localeCompare(a.m)); }
 function rWaste(){
   const rows = whRows();
