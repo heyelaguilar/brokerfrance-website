@@ -3234,7 +3234,8 @@ function rPayables(){
   const mo = $('f-pb-month'); if (!mo.value) mo.value = thisMonth();
   if (!$('f-pb-cat').options.length) $('f-pb-cat').innerHTML = opts(PB_CATS, null, 'All bills');
   const m = mo.value, cat = $('f-pb-cat').value;
-  const list = DB.Payables.filter(b => String(b.due_date).slice(0,7) === m && (!cat || b.category === cat)).sort((a,b) => String(a.due_date).localeCompare(b.due_date));
+  // this month's bills, plus everything still unpaid from earlier months (or saved without a due date)
+  const list = DB.Payables.filter(b => (String(b.due_date || '').slice(0,7) === m || (b.status !== 'Paid' && num(b.amount) && String(b.due_date || '').slice(0,7) < m)) && (!cat || b.category === cat)).sort((a,b) => String(a.due_date).localeCompare(b.due_date));
   const tot = list.reduce((x,b) => x + num(b.amount), 0), paid = list.filter(b => b.status === 'Paid').reduce((x,b) => x + num(b.paid_amount || b.amount), 0);
   const od = pbOverdue();
   $('pb-kpis').innerHTML = [['Total bills', peso(tot), '', ''], ['Paid', peso(paid), '', paid && paid >= tot ? 'good' : ''], ['Unpaid', peso(Math.max(0, tot - paid)), '', tot - paid > 0 ? 'bad' : 'good'], ['Overdue', peso(od.reduce((x,b) => x + num(b.amount), 0)), '', od.length ? 'bad' : 'good']]
