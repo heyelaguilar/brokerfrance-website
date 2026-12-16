@@ -1872,8 +1872,32 @@ function computeBill(t, period, inp){
 }
 
 // ───────────────── RENDER ─────────────────
+// Primewater bills added in Bills Payable also show in the Primewater tab (amount, due date, bill copy). Nothing is written to the sheet here.
+const pwBillMonth = r => (/^PB-PW-(\d{4}-\d{2})$/.exec(r.id) || [])[1] || whPeriod(r.billing_period) || String(r.bill_date || r.due_date || '').slice(0, 7);
+function pwFromBills(){
+  DB.ElecPeriods = DB.ElecPeriods.filter(p => !p._fromBill);
+  const seen = {}, drop = [];
+  DB.Payables.filter(r => r.category === 'Primewater' && num(r.amount)).sort((a, b) => /^PB-PW-/.test(b.id) - /^PB-PW-/.test(a.id)).forEach(r => {
+    const m = pwBillMonth(r); if (!m) return;
+    const k = m + '|' + num(r.amount).toFixed(2), main = seen[k];
+    if (main) { ['bill_date','due_date','paid_date','paid_amount','paid_from','bill_url','proof_url'].forEach(f => { if (!main[f] && r[f]) main[f] = r[f]; }); if (r.status === 'Paid') main.status = 'Paid'; drop.push(r); }   // same month and amount = the same bill
+    else seen[k] = r;
+  });
+  if (drop.length) DB.Payables = DB.Payables.filter(r => !drop.includes(r));
+  Object.entries(seen).forEach(([k, r]) => {
+    const m = k.slice(0, 7), P = DB.ElecPeriods.find(p => p.id === 'PW-' + m), v = { meralco_total: num(r.amount), due_date: r.due_date || '', bill_url: r.bill_url || '' };
+    if (!P) DB.ElecPeriods.push({ id: 'PW-' + m, ...v, meralco_kwh: '', rate: '', notes: 'From Bills Payable', _fromBill: true });
+    else if (!num(P.meralco_total) || Math.abs(num(P.meralco_total) - num(r.amount)) < 0.01) Object.entries(v).forEach(([f, x]) => { if (!P[f] && x) P[f] = x; });
+  });
+}
+function pwPreview(){
+  const m = $('f-el-period').value || utilPeriods().map(p => p.m).sort().pop(); if (!m) return '';
+  const P = DB.ElecPeriods.find(p => p.id === 'PW-' + m) || {}, b = DB.Payables.find(r => r.category === 'Primewater' && pwBillMonth(r) === m), u = P.bill_url;
+  const st = !b ? '' : b.status === 'Paid' ? ` · <b style="color:var(--green-d)">Paid${b.paid_date ? ' ' + fmtDate(b.paid_date) : ''}</b>` : ` · <b style="color:var(--red)">unpaid</b> <button class="btn sm" onclick="pbPay('${b.id}')">Mark paid</button>`;
+  return `<div class="card box" id="pw-prev" style="margin-top:16px"><h3 style="margin:0 0 8px">Primewater bill · ${fmtMonth(m)}</h3>${num(P.meralco_total) ? `<div style="margin-bottom:10px"><b>${peso(P.meralco_total)}</b>${P.due_date ? ' · due ' + fmtDate(P.due_date) : ''}${st}</div>` : ''}${u ? `<img src="${esc(isPdf(u) && /res\.cloudinary\.com/.test(u) ? pdfPage(u, 1) : u)}" alt="Primewater bill" title="Click to enlarge" style="max-height:340px;max-width:100%;border:1px solid var(--border);border-radius:6px;cursor:zoom-in" onclick="openProof('${esc(u)}')">` : `<span class="muted">${num(P.meralco_total) ? 'No copy of the bill attached.' : 'No bill yet.'}</span> <a href="#" onclick="pwBill('${m}');return false">+ ${num(P.meralco_total) ? 'attach' : 'Add bill'}</a>`}</div>`;
+}
 function render(){
-  whOne6180(); badges(); ({overview:rOverview,billing:rBilling,payments:rPayments,pdcs:rPdcs,tenants:rTenants,emails:rEmails,settings:rSettings,meralco:rMeralco,primewater:rMeralco,waste:rWaste,payables:rPayables,disb:rDisb})[tab](); }
+  whOne6180(); pwFromBills(); badges(); ({overview:rOverview,billing:rBilling,payments:rPayments,pdcs:rPdcs,tenants:rTenants,emails:rEmails,settings:rSettings,meralco:rMeralco,primewater:rMeralco,waste:rWaste,payables:rPayables,disb:rDisb})[tab](); }
 const pdcWindow = () => addDays(today(), num(set('pdc_remind_days')) || 3);
 const pdcsDue = () => DB.PDCs.filter(p => (p.status||'On hand') === 'On hand' && p.check_date && p.check_date <= pdcWindow());
 const unsentBills = () => { const ids = new Set(soaList().map(t => t.id)); return DB.Bills.filter(b => b.period === thisMonth() && b.status !== 'Sent' && ids.has(b.tenant_id) && !soaHold(tn(b.tenant_id))); };
@@ -2236,7 +2260,7 @@ function pwToggleMonth(m){ pwOpen.has(m) ? pwOpen.delete(m) : pwOpen.add(m); pwH
 function pwHistory(){
   const ps = utilPeriods().filter(p => num(p.meralco_total)).sort((a, b) => b.m.localeCompare(a.m));
   const f = v => peso(v).slice(1), q = v => num(v).toLocaleString('en-PH', { maximumFractionDigits: 2 });
-  if (!ps.length) { $('el-hist').innerHTML = pwSplit([]); return; }
+  if (!ps.length) { $('el-hist').innerHTML = pwPreview() + pwSplit([]); return; }
   const data = ps.map(p => ({ p, ...pwShares(p.m) }));
   const tb = data.reduce((x, d) => x + d.total, 0), tv = data.reduce((x, d) => x + d.bvi, 0), tq = data.reduce((x, d) => x + d.cum, 0), n = data.length;
   const rows = data.map(d => {
@@ -2249,9 +2273,9 @@ function pwHistory(){
       <td class="num">${d.cum ? q(d.cum) : '—'}</td><td class="num">${d.cum ? (d.total / d.cum).toFixed(2) : '—'}</td><td class="num">${f(d.total)}</td><td class="num">${d.tenTot ? f(d.tenTot) : '—'}</td>
       <td class="num"><b>${f(d.bvi)}</b></td><td class="num">${(d.bvi / d.total * 100).toFixed(2)}%</td><td onclick="event.stopPropagation()">${proofThumb(d.p.bill_url, `pwBill('${m}')`)}</td></tr>` + detail;
   }).join('');
-  $('el-hist').innerHTML = pwSplit(ps) + `<h3 style="margin:22px 0 8px">Primewater history</h3><div class="card tbl"><table class="condensed"><tr><th>Month</th><th class="num">Actual cu.m</th><th class="num">Rate</th><th class="num">Primewater bill</th><th class="num">Tenants pay</th><th class="num">Building (BVI)</th><th class="num">BVI share</th><th>Bill</th></tr>
+  $('el-hist').innerHTML = pwPreview() + pwSplit(ps) + `<h3 style="margin:22px 0 8px">Primewater history</h3><div class="card tbl"><table class="condensed"><tr><th>Month</th><th class="num">Actual cu.m</th><th class="num">Rate</th><th class="num">Primewater bill</th><th class="num">Tenants pay</th><th class="num">Building (BVI)</th><th class="num">BVI share</th><th>Bill</th></tr>
     ${rows}
-    <tr style="background:var(--green-l)"><td><b>Total</b> <span class="muted">${n} months</span></td><td class="num"><b>${q(tq)}</b></td><td class="num"><b>${tq ? (tb / tq).toFixed(2) : ''}</b></td><td class="num"><b>${f(tb)}</b></td><td class="num"><b>${f(tb - tv)}</b></td><td class="num"><b>${f(tv)}</b></td><td class="num"><b>${tb ? (tv / tb * 100).toFixed(2) + '%' : ''}</b></td><td></td></tr>
+    <tr style="background:var(--green-l)"><td><b>Total</b> <span class="muted">${n} months</span></td><td class="num"><b>${q(tq)}</b></td><td class="num"><b>${tq ? (data.filter(d => d.cum).reduce((x, d) => x + d.total, 0) / tq).toFixed(2) : ''}</b></td><td class="num"><b>${f(tb)}</b></td><td class="num"><b>${f(tb - tv)}</b></td><td class="num"><b>${f(tv)}</b></td><td class="num"><b>${tb ? (tv / tb * 100).toFixed(2) + '%' : ''}</b></td><td></td></tr>
     <tr><td class="muted">Average / month</td><td class="num">${q(tq / n)}</td><td></td><td class="num">${f(tb / n)}</td><td class="num">${f((tb - tv) / n)}</td><td class="num"><b>${f(tv / n)}</b></td><td></td><td></td></tr></table></div>`;
 }
 function pwSplit(ps){
@@ -3409,11 +3433,11 @@ async function pwBillSave(){
   try {
     let bill_url = P.bill_url || '';
     if (proofPicked) { btn.textContent = 'Uploading bill…'; bill_url = await uploadProof(proofPicked); }
-    const row = { ...(m === old ? P : {}), id: 'PW-' + m, meralco_kwh: q || '', meralco_total: a, rate: q ? r2(a / q) : '', due_date: $('pw-dd').value, bill_url, notes: P.notes || 'Primewater main bill' };
+    const row = { ...(m === old ? P : {}), _fromBill: undefined, id: 'PW-' + m, meralco_kwh: q || '', meralco_total: a, rate: q ? r2(a / q) : '', due_date: $('pw-dd').value, bill_url, notes: P.notes || 'Primewater main bill' };
     await save('ElecPeriods', row);
     // keep Bills Payable in step
-    const pb = DB.Payables.find(x => x.id === 'PB-PW-' + m) || {};
-    await save('Payables', { status: 'Unpaid', ...pb, id: 'PB-PW-' + m, category: 'Primewater', payee: 'Primewater', billing_period: fmtMonth(m), due_date: $('pw-dd').value, amount: a, bill_url, notes: q ? `${q} cu.m × ₱${r2(a / q).toFixed(2)}` : '' });
+    const pb = DB.Payables.find(x => x.id === 'PB-PW-' + m) || DB.Payables.find(x => x.category === 'Primewater' && pwBillMonth(x) === m) || {};
+    await save('Payables', { status: 'Unpaid', ...pb, id: pb.id || 'PB-PW-' + m, category: 'Primewater', payee: 'Primewater', billing_period: fmtMonth(m), due_date: $('pw-dd').value, amount: a, bill_url, notes: q ? `${q} cu.m × ₱${r2(a / q).toFixed(2)}` : '' });
     $('f-el-period').value = m;
     closeForm(); render(); toast('Primewater bill saved');
   } catch(e){ btn.disabled = false; btn.textContent = 'Save bill'; toast('Save failed: ' + e.message); }
