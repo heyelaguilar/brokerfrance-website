@@ -210,9 +210,7 @@ a.attach{font-size:12px;font-weight:700;color:var(--amber)}
 #app .el-sheet .grid .c{text-align:center}
 #app .el-sheet .grid .tot td{border-top:2px solid #000!important;border-bottom:2px solid #000!important}
 #app .el-sheet .grid .gap td{border-left:0!important;border-right:0!important;height:14px}
-.el-sheet tr:hover td{background-color:inherit}
-.el-sheet .btn.sm{padding:1px 8px!important;min-height:0!important}
-.el-sheet .paid{color:var(--green-d);font-weight:700}
+.el-sheet tr:hover td{background-color:inherit}.el-sheet tr.go{cursor:pointer}#app .el-sheet tr.go:hover td:not([style*=background]){background:#EAF4EC!important}
 .el-sheet .key{padding:8px 10px;font-size:12px}.el-sheet .key i{display:inline-block;width:12px;height:12px;border:1px solid #000;vertical-align:-2px;margin:0 5px 0 10px}.el-sheet .key i:first-child{margin-left:0}
 .el-view .meters{font-size:12px;color:var(--ink4);margin-top:2px}
 .el-view .paid{color:var(--green-d);font-weight:800}
@@ -2327,29 +2325,26 @@ function elSheet(per, rate, tenantM, bldgM){
   const span = v => { const [a, b] = perRange(v); return a ? perText(a, b) : String(v || '—'); };
   const arrears = mt => r2(DB.ElecBills.filter(b => b.meter_id === mt.id && b.period < per && b.period >= SOA_UTIL_FROM() && b.status !== 'Paid').reduce((x, b) => x + Math.max(0, (num(b.amount_override) || num(b.amount)) - num(b.paid_amount)), 0));
   const lines = tenantM.map(mt => ({ mt, c: elCalc(mt, per, rate) })), bl = bldgM.map(mt => ({ mt, c: elCalc(mt, per, rate) }));
-  const key = mt => mt.tenant_id || mt.payer || mt.id, seen = new Set();
+  const key = mt => mt.tenant_id || mt.payer || mt.id;
   const name = mt => esc(meterName(mt)) + (meterLabel(mt) && !String(mt.unit).includes(meterLabel(mt)) ? ' - ' + esc(meterLabel(mt)) : '');
   const reads = ({ mt, c }) => {
     const off = c.ov !== '' && c.ov != null && c.usage != null && num(rate) && Math.abs(r2(c.usage * num(rate)) - c.amount) > 1;   // typed amount does not match the readings
     return `<td class="c">${esc(mt.unit)}</td><td>${name(mt)}</td><td class="num"${c.b && c.b.needs_reading === 'Yes' ? ' style="color:#E02020" title="Needs actual reading"' : ''}>${n1(c.curr)}</td><td class="num">${n1(c.prev)}</td><td class="num"${off ? ` style="color:#E02020" title="Amount due was typed in: ${n1(c.usage)} x ${n2(num(rate))} = ${n2(c.usage * num(rate))}"` : ''}>${n1(c.usage)}</td><td class="num">${rate ? n2(num(rate)) : ''}</td>`; };
   const rows = lines.map(l => {
-    const { mt, c } = l, b = c.b, paid = b && b.status === 'Paid', first = !seen.has(key(mt)); seen.add(key(mt));
-    const ids = lines.filter(y => key(y.mt) === key(mt)), ar = arrears(mt);
-    const pay = !b ? '' : paid ? `<a href="#" class="paid" style="text-decoration:none" title="${esc(b.paid_to ? 'Paid to ' + b.paid_to : 'Edit payment')}" onclick="elPay('${b.id}');return false">Paid${b.paid_date ? ' ' + dmy(b.paid_date) : ''}</a>${b.proof_url ? ` <a href="#" onclick="openProof('${esc(b.proof_url)}');return false">proof</a>` : ''}`
-      : `<button class="btn sm" onclick="elPay('${b.id}')">Mark paid</button>${num(b.paid_amount) ? ` ${n2(num(b.paid_amount))} paid` : ''}`;
-    const inv = first && ids.some(y => y.c.amount) ? `<button class="btn sm ghost" onclick="elInvoice('${ids.map(y => y.mt.id).join(',')}')">Invoice</button>` : '';
-    return `<tr>${reads(l)}<td class="num" style="background:${!c.amount ? '#fff' : paid ? '#FFFF54' : '#7DFBFD'}">${c.amount ? n2(c.amount) : '-'}</td><td class="num">${ar ? n2(ar) : '-'}</td><td>${pay}</td><td>${inv}</td></tr>`;
+    const { mt, c } = l, paid = c.b && c.b.status === 'Paid', ids = lines.filter(y => key(y.mt) === key(mt)), ar = arrears(mt);
+    const open = ids.some(y => y.c.amount) ? ` class="go" title="Open invoice" onclick="elInvoice('${ids.map(y => y.mt.id).join(',')}')"` : '';
+    return `<tr${open}>${reads(l)}<td class="num" style="background:${!c.amount ? '#fff' : paid ? '#FFFF54' : '#7DFBFD'}">${c.amount ? n2(c.amount) : '-'}</td><td class="num">${ar ? n2(ar) : '-'}</td></tr>`;
   }).join('');
   const sum = a => r2(a.reduce((x, y) => x + y.c.amount, 0)), tot = sum(lines), bt = sum(bl), bill = num(P.meralco_total), common = bill ? r2(bill - tot - bt) : num(P.common_amount);
   $('el-wrap').innerHTML = `<div class="el-sheet"><div class="sheet-ttl">${UTIL.toUpperCase()}</div>
     <div class="top"><table class="info"><tr><td>Billing Period</td><td>${esc(span(P.billing_period))}</td></tr><tr><td>Tenant's Meter Reading</td><td>${esc(span(P.reading_period))}</td></tr><tr><td>Billing Date</td><td>${P.billing_date ? dmy(P.billing_date) : '—'}</td></tr><tr><td>Due Date</td><td>${P.due_date ? dmy(P.due_date) : '—'}</td></tr></table>
     <table class="box"><tr><th>Actual KWH</th><th>Rate</th><th>TOTAL BILL</th></tr><tr><td class="num"><b>${num(P.meralco_kwh) ? n2(num(P.meralco_kwh)) : '—'}</b></td><td class="num">${rate ? n2(num(rate)) : '—'}</td><td class="num"><b>${bill ? n2(bill) : '—'}</b></td></tr></table></div>
-    <table class="grid"><tr><th>Unit</th><th>Tenant</th><th>Current</th><th>Previous</th><th>Usage</th><th>perKWH</th><th>Amount Due</th><th>Arrears</th><th>Payment</th><th>Invoice</th></tr>${rows}
-    <tr class="tot"><td colspan="6"><b>Total Collectible</b></td><td class="num"><b id="el-tot"></b></td><td class="num">${(a => a ? n2(a) : '')(r2(tenantM.reduce((x, mt) => x + arrears(mt), 0)))}</td><td colspan="2"></td></tr>
-    <tr class="gap"><td colspan="10"></td></tr>
-    ${bl.map(l => `<tr>${reads(l)}<td class="num">${l.c.amount ? n2(l.c.amount) : '-'}</td><td colspan="3"></td></tr>`).join('')}
-    <tr style="background:#EFEFEF"><td colspan="6">201 Brookland Bldg.</td><td class="num">${n2(common)}</td><td colspan="3"></td></tr>
-    <tr style="background:#FFFF54"><td colspan="6"><b>BVI ${UTIL.toUpperCase()} TOTAL DUE</b></td><td class="num"><b>${n2(bt + common)}</b></td><td colspan="3"></td></tr></table>
+    <table class="grid"><tr><th>Unit</th><th>Tenant</th><th>Current</th><th>Previous</th><th>Usage</th><th>perKWH</th><th>Amount Due</th><th>Arrears</th></tr>${rows}
+    <tr class="tot"><td colspan="6"><b>Total Collectible</b></td><td class="num"><b id="el-tot"></b></td><td class="num">${(a => a ? n2(a) : '')(r2(tenantM.reduce((x, mt) => x + arrears(mt), 0)))}</td></tr>
+    <tr class="gap"><td colspan="8"></td></tr>
+    ${bl.map(l => `<tr>${reads(l)}<td class="num">${l.c.amount ? n2(l.c.amount) : '-'}</td><td></td></tr>`).join('')}
+    <tr style="background:#EFEFEF"><td colspan="6">201 Brookland Bldg.</td><td class="num">${n2(common)}</td><td></td></tr>
+    <tr style="background:#FFFF54"><td colspan="6"><b>BVI ${UTIL.toUpperCase()} TOTAL DUE</b></td><td class="num"><b>${n2(bt + common)}</b></td><td></td></tr></table>
     <div class="key"><i style="background:#FFFF54"></i>Paid <i style="background:#7DFBFD"></i>Not yet paid</div></div>`;
 }
 function elView(per, rate, tenantM, bldgM){
@@ -2517,9 +2512,12 @@ function elInvoice(ids){
   elInvIds = ids; const D = elInvData(ids);
   $('modal').classList.add('wide'); $('m-body').className = 'body one';
   $('m-title').textContent = `${UTIL} invoice · ${D.name} · ${fmtMonth(D.per)}`;
+  const bs = D.lines.map(y => y.c.b).filter(b => b && num(b.amount_override || b.amount)), open = bs.find(b => b.status !== 'Paid'), pd = bs.find(b => b.status === 'Paid'), part = r2(bs.filter(b => b.status !== 'Paid').reduce((x, b) => x + num(b.paid_amount), 0));
+  const status = !bs.length ? '' : !open ? `<b style="color:var(--green-d)">Paid${pd.paid_date ? ' ' + dmy(pd.paid_date) : ''}</b>${pd.paid_to ? ' to ' + esc(pd.paid_to) : ''}${pd.proof_url ? ` · <a href="#" onclick="openProof('${esc(pd.proof_url)}');return false">proof</a>` : ''}`
+    : `<b style="color:var(--red)">${pd || part ? 'Partly paid' : 'Not yet paid'}</b>${part ? ` (${peso(part)} received)` : ''}`;
   const miss = D.lines.filter(y => !elPhotos(y.c.b).length).map(y => meterLabel(y.mt) || y.mt.unit);
-  $('m-body').innerHTML = `${miss.length || !D.bill ? `<div class="muted" style="margin-bottom:6px">${miss.length ? `<b style="color:var(--amber)">No meter photo:</b> ${esc(miss.join(', '))}. ` : ''}${!D.bill ? `<b style="color:var(--amber)">No ${UTIL} bill uploaded</b> for ${fmtMonth(D.per)} (add it in the history table below).` : ''}</div>` : ''}<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:700;color:var(--ink3)">Viber name <input id="elinv-viber" value="${esc(elInvViber(D))}" placeholder="e.g. Doc @Maxie" style="width:220px" onchange="elInvViberSave(this.value)"></label><div class="soa-wrap" style="overflow:auto"><div style="width:794px;margin:0 auto;box-shadow:0 1px 6px rgba(0,0,0,.15)">${elInvHTML(D)}</div></div>`;
-  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="elInvSave('pdf',this)">PDF</button><button class="btn ghost" onclick="elInvSave('jpg',this)">JPG</button><button class="btn ghost" onclick="elInvSave('copy',this)">Copy image</button><button class="btn ghost" onclick="elInvCopyText('email')">Copy email text</button><button class="btn ghost" onclick="elInvCopyText('viber')">Copy Viber text</button></div><button class="btn ghost" onclick="closeForm()">Close</button>`;
+  $('m-body').innerHTML = `${miss.length || !D.bill ? `<div class="muted" style="margin-bottom:6px">${miss.length ? `<b style="color:var(--amber)">No meter photo:</b> ${esc(miss.join(', '))}. ` : ''}${!D.bill ? `<b style="color:var(--amber)">No ${UTIL} bill uploaded</b> for ${fmtMonth(D.per)} (add it in the history table below).` : ''}</div>` : ''}<label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:700;color:var(--ink3)">Viber name <input id="elinv-viber" value="${esc(elInvViber(D))}" placeholder="e.g. Doc @Maxie" style="width:220px" onchange="elInvViberSave(this.value)"><span style="margin-left:auto;font-weight:400">${status}</span></label><div class="soa-wrap" style="overflow:auto"><div style="width:794px;margin:0 auto;box-shadow:0 1px 6px rgba(0,0,0,.15)">${elInvHTML(D)}</div></div>`;
+  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="elInvSave('pdf',this)">PDF</button><button class="btn ghost" onclick="elInvSave('jpg',this)">JPG</button><button class="btn ghost" onclick="elInvSave('copy',this)">Copy image</button><button class="btn ghost" onclick="elInvCopyText('email')">Copy email text</button><button class="btn ghost" onclick="elInvCopyText('viber')">Copy Viber text</button></div><button class="btn ghost" onclick="closeForm()">Close</button>${open ? `<button class="btn" onclick="elPay('${open.id}')">Mark paid</button>` : pd ? `<button class="btn ghost" onclick="elPay('${pd.id}')">Edit payment</button>` : ''}`;
   $('ovl').classList.add('on');
 }
 // Ready-to-paste messages that go with the invoice (email body, Viber). The Viber name is remembered per tenant in Settings.
