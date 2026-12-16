@@ -1326,17 +1326,19 @@ async function meralcoNovReading(){
     await save('Settings', { id:'mig_mer_nov_reading', value: new Date().toISOString() }); S.mig_mer_nov_reading = '1';
   } catch(e){ console.error('meralco nov reading failed', e); }
 }
-// Andrei's meters: Billiards first, then Drinks; "Press" is now "(3)"
+// Andrei's: the Drinks and Billiards names were on the wrong meters (the readings and amounts are right); "Press" is now "(3)".
+// Meters are found by their Nov 2026 reading, not by name, so running this twice never swaps them back.
 async function andreiMeters(){
-  if (DEMO || S.mig_andrei_meters) return;
+  if (DEMO || S.mig_andrei_names) return;
   try {
     const t = DB.Tenants.find(x => /andrei/i.test([x.tenant_name, x.trade_name].join(' ')));
-    const ms = t ? DB.Meters.filter(m => m.tenant_id === t.id && utilOf(m) === 'Meralco') : [], by = l => ms.find(m => String(m.label).trim().toLowerCase() === l);
-    const d = by('drinks'), b = by('billiards'), p = by('press'), rows = [];
-    if (d && b && num(d.sort) < num(b.sort)) rows.push({ ...d, sort: b.sort }, { ...b, sort: d.sort });
-    if (p) rows.push({ ...p, label: '(3)' });
-    await saveMany('Meters', rows);
-    await save('Settings', { id:'mig_andrei_meters', value: new Date().toISOString() }); S.mig_andrei_meters = '1';
+    const ms = t ? DB.Meters.filter(m => m.tenant_id === t.id && utilOf(m) === 'Meralco') : [];
+    const at = (curr, prev) => ms.find(m => { const b = elBill(m.id, '2026-11'); return b && (num(b.curr) === curr || num(b.prev) === prev); });
+    const big = at(1340.8, 1085.7), small = at(333.4, 238.5), third = at(684.1, 648.3);
+    if (!big || !small || !third || new Set([big.id, small.id, third.id]).size !== 3) return console.error('andrei meters not found');
+    const [s1, s2] = [num(big.sort), num(small.sort)].sort((a, b) => a - b);
+    await saveMany('Meters', [{ ...big, label: 'Billiards', sort: s1 }, { ...small, label: 'Drinks', sort: s2 }, { ...third, label: '(3)' }]);
+    await save('Settings', { id:'mig_andrei_names', value: new Date().toISOString() }); S.mig_andrei_names = '1';
   } catch(e){ console.error('andrei meters failed', e); }
 }
 async function v52MeralcoFixPaid(){
