@@ -606,6 +606,7 @@ const FORMS = {
     ['check_lead_days','Sends one check a month, this many days before check date (blank = gives a set of PDCs)','number'],['pdc_follow_up','PDC follow-up (shows in Needs attention until checks are on file)','text'],
     ['ewt_pct','EWT withheld by tenant (%)','number'],
     ['penalty_pct','Automatic penalty % on unpaid past due, every SOA (blank = none)','number'],
+    ['penalty_grace','Penalty starts this many days after the due date (blank = right away)','number'],
     ['cusa_mode','CUSA','select',['Per sqm','Fixed','None']],['cusa_value','CUSA rate per sqm or fixed amount (blank = default rate)','number'],
     ['security_deposit','Security deposit held (₱)','number'],
     ['elec_rate','Own Meralco rate ₱/kWh (blank = monthly rate)','number'],['water_rate','Own water rate ₱/cu.m (blank = default)','number'],
@@ -1351,6 +1352,20 @@ async function squeezeWasteNov(){
     await save('Settings', { id:'mig_sq_waste_nov', value: new Date().toISOString() }); S.mig_sq_waste_nov = '1';
   } catch(e){ console.error('squeeze nov waste failed', e); }
 }
+// Squeeze Spot: 10% penalty only after 5 days past the due date; Dec 1 SOA recomputed on that rule
+async function squeezeGrace5(){
+  if (DEMO || S.mig_sq_grace5) return;
+  try {
+    const i = DB.Tenants.findIndex(x => /squeeze/i.test([x.tenant_name, x.trade_name].join(' '))); if (i < 0) return;
+    await save('Tenants', { ...DB.Tenants[i], penalty_pct: 10, penalty_grace: 5 });
+    const t = DB.Tenants.find(x => /squeeze/i.test([x.tenant_name, x.trade_name].join(' ')));
+    for (const b of DB.Bills.filter(b => b.tenant_id === t.id && b.period >= '2026-12')) {
+      const nb = { ...b, due_date: dayOf(b.period, 1), penalty_pct: 10, penalty: 0, total: r2(num(b.total) - num(b.penalty)) }, pen = r2(penaltyBase(nb) * 0.1);
+      await save('Bills', { ...nb, penalty: pen, total: r2(nb.total + pen) });
+    }
+    await save('Settings', { id:'mig_sq_grace5', value: new Date().toISOString() }); S.mig_sq_grace5 = '1';
+  } catch(e){ console.error('squeeze grace failed', e); }
+}
 async function v52MeralcoFixPaid(){
   if (DEMO || S.mig_v52_mer_fix_paid) return;
   try {
@@ -1678,6 +1693,7 @@ async function reload(){
     await meralcoNovReading();
     await andreiMeters();
     await squeezeWasteNov();
+    await squeezeGrace5();
     await akmasArrears();
     await autoFixedBills();
     await wasteFees();
@@ -1801,11 +1817,12 @@ function soaUtil(t, m, thru, withMeralco){
     });
   });
   const extra = (() => { try { return JSON.parse(S.wh_extra_unpaid || '[]'); } catch(e){ return []; } })().filter(k => k.startsWith(t.id + ':')).map(k => k.split(':')[1]).filter(mm => mm < from);
-  const whMonths = [...extra]; for (let mm = from; mm <= M; mm = nextMonthOf(mm)) whMonths.push(mm);
+  const WM = !same && /squeeze/i.test([t.tenant_name, t.trade_name].join(' ')) ? monthsBack(m, 2) : M;   // Squeeze: waste runs a month behind like its water (Dec 1 SOA = Oct waste)
+  const whMonths = [...extra]; for (let mm = from; mm <= WM; mm = nextMonthOf(mm)) whMonths.push(mm);
   for (const mm of whMonths) {
     const a = whCharge(t, mm); if (!a || WH_PAY(mm).some(p => p.tenant_id === t.id)) continue;
     const l = whLog(t.id, mm), lbl = `Waste hauling — ${fmtMonth(mm)}${l && num(l.bags) ? ` (${num(l.bags)} bags × ${peso(num(l.rate) || WH_RATE())})` : ''}`;
-    (mm === M ? cur : past).push([lbl, a, 'Waste', `WASTE HAULING (${fmtMonth(mm).replace(/^(\w{3})\w*/, '$1').toUpperCase()})${l && num(l.bags) ? `, ${num(l.bags)} BAGS X ${peso(num(l.rate) || WH_RATE())}` : ''}`, mm, { type: 'waste', month: mm }]);
+    (mm === WM ? cur : past).push([lbl, a, 'Waste', `WASTE HAULING (${fmtMonth(mm).replace(/^(\w{3})\w*/, '$1').toUpperCase()})${l && num(l.bags) ? `, ${num(l.bags)} BAGS X ${peso(num(l.rate) || WH_RATE())}` : ''}`, mm, { type: 'waste', month: mm }]);
   }
   const sum = a => r2(a.reduce((x, r) => x + r[1], 0));
   return { cur, past, curTotal: sum(cur), pastTotal: sum(past), by: k => sum(cur.filter(r => r[2] === k)) };
@@ -3556,10 +3573,12 @@ async function saveBills(silent, only){
     // automatic penalty (tenant's %) on every unpaid past-due line; a % typed on the SOA wins; fixed once the SOA is sent
     const typed = b && b.penalty_pct !== '' && b.penalty_pct != null;
     const pct = typed ? num(b.penalty_pct) : num(t.penalty_pct);
-    if (pct > 0 && !(b && b.sent_at)) {
-      const pen = r2(penaltyBase({ ...row, penalty: 0, total: r2(c.total - c.penalty) }) * pct / 100);
+    const later = num(t.penalty_grace) > 0 && penLate(t, tDue);   // grace-period penalty starts after the SOA was sent, and stays once charged (type 0 on the SOA to waive it)
+    if (pct > 0 && (!(b && b.sent_at) || later)) {
+      const pen = Math.max(later && b ? num(b.penalty) : 0, r2(penaltyBase({ ...row, penalty: 0, total: r2(c.total - c.penalty) }) * pct / 100));
       Object.assign(row, { penalty_pct: pct, penalty: pen, total: r2(c.total - c.penalty + pen) });
       if (b && b.status === 'Sent' && Math.abs(num(b.total) - row.total) < 0.005) row.status = 'Sent';
+      if (later && b && b.sent_at) row.status = 'Sent';
     }
     return row;
   });
@@ -3658,7 +3677,7 @@ function soaRows(bill, noSheetPD){
   led.filter(r => r[3] === 'past').forEach(r => { const rem = r2(r[1] - (r.paid || 0)); if (rem > 0.004) { rows.push(Object.assign([r.paid ? r[0] + ' – BALANCE' : r[0], rem], { pay: { type: 'rent' }, od: true })); scope.add('PAST DUE'); } });
   const prevM = (() => { const [y, mo] = bill.period.split('-').map(Number); const d = new Date(y, mo - 2, 1); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); })();
   const pastCut = pastCutOf(bill.period, t);   // Dec SOA: Sep and older are past due; Oct and Nov are this billing
-  u.past.forEach(r => { const recent = (r[4] || '') >= pastCut; rows.push(Object.assign([recent || r[1] < 0 ? r[3] : `PAST DUE: ${r[3]}`, r[1]], { pay: r[5], od: r[1] > 0 && !(recent && r[2] === 'Waste') })); scope.add(recent ? (r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()) : 'PAST DUE'); });
+  u.past.forEach(r => { const recent = (r[4] || '') >= pastCut; rows.push(Object.assign([recent || r[1] < 0 ? r[3] : `PAST DUE: ${r[3]}`, r[1]], { pay: r[5], od: r[1] > 0 && !(recent && (r[2] === 'Waste' || num(t.penalty_grace))) })); scope.add(recent ? (r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()) : 'PAST DUE'); });
   led.filter(r => r[3] === 'cur' && r[1] > 0).forEach(r => { const rem = r2(r[1] - (r.paid || 0)); if (rem > 0.004) { rows.push(Object.assign([r.paid ? r[0] + ' – BALANCE' : r[0], rem], { pay: { type: 'rent' } })); if (r[2]) scope.add(r[2]); } });
   u.cur.forEach(r => { rows.push(Object.assign([r[3], r[1]], { pay: r[5] })); scope.add(r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()); });
   if (left > 0.004) rows.push(['LESS: ADVANCE PAYMENT / CREDIT', -left]);
@@ -3669,8 +3688,9 @@ function soaRows(bill, noSheetPD){
     const sp = pdSheetRows(t.id).map(r => Object.assign([String(r.description || '').trim() ? `PAST DUE: ${String(r.description).trim()}` : 'PAST DUE', num(r.amount)], { pay: { type: 'pd', desc: String(r.description || '').trim() || 'PAST DUE' }, od: num(r.amount) > 0 }));
     if (sp.length) { rows.unshift(...sp); const rest = [...scope]; scope.clear(); ['PAST DUE', ...rest].forEach(x => scope.add(x)); }
   }
-  const late = !!bill.due_date && String(bill.due_date) < today();
-  rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0]))) r.od = true; });
+  const late = penLate(t, bill.due_date);
+  rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0]))) r.od = true; else if (num(t.penalty_grace)) r.od = false; });   // with grace days: one penalty per SOA, on its own due date, so carried-over items are not charged twice
+  const penRows = rows.filter(r => /^PENALTY\b/i.test(String(r[0]))); if (penRows.length) rows.push(...penRows.map(r => rows.splice(rows.indexOf(r), 1)[0]));   // penalty goes last
   const total = r2(rows.reduce((x, r) => x + r[1], 0));
   rows.forEach(r => { if (r.pay && r[1] > 0) r.pay.amount = r[1]; r[0] = String(r[0]).replace(/\s*[–—]\s*/g, ' ').replace(/\s*·\s*/g, ', ').replace(/\s+/g, ' ').trim(); });
   const sc = [...scope], scopeTxt = sc.length > 1 ? sc.slice(0, -1).join(', ') + ' & ' + sc[sc.length - 1] : sc.join('');
@@ -3834,6 +3854,7 @@ function soaEditDone(){
   soaEdits[id] = e; soaEd = null; openSOA(id);
 }
 // Optional penalty: % typed on the SOA × the past due on it (unpaid from previous months), saved on that SOA
+const penLate = (t, due) => !!due && addDays(String(due).slice(0, 10), num(t && t.penalty_grace)) < today();   // past the due date plus the tenant's grace days
 function penaltyBase(b){
   const nb = { ...b, penalty: 0, penalty_pct: 0, total: r2(num(b.total) - num(b.penalty)) };
   return r2(soaRows(nb).rows.filter(r => r.od && r[1] > 0).reduce((x, r) => x + r[1], 0));
