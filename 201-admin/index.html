@@ -502,6 +502,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
         <div class="tools"><input type="month" id="f-wh-month"><button class="btn" onclick="whPay()">+ Add bill payment</button></div></div>
       <div class="kpis" id="wh-kpis"></div>
       <div class="card tbl" id="wh-ten"></div>
+      <div class="card box" id="wh-bill" style="margin-top:16px"></div>
       <h3 style="margin:22px 0 8px">History</h3>
       <div class="card tbl" id="wh-wrap"></div>
     </section>
@@ -2187,7 +2188,7 @@ function elWithBvi(p){
   return { ...p, bvi_share: share, breakdown: JSON.stringify(bd), bvi_missing: missing };
 }
 function elBviMonth(m){ const P = elWithBvi(DB.ElecPeriods.find(p => p.id === m)); return P && P.bvi_share !== '' && P.bvi_share != null ? num(P.bvi_share) : null; }
-function whBviMonth(m){ const b = DB.Payables.find(x => x.id === 'PB-WH-' + m), a = b ? num(b.paid_amount || b.amount) : 0; return a ? r2(a - whChargedMonth(m)) : null; }
+function whBviMonth(m){ const a = r2(whBills(m).reduce((x, b) => x + whAmt(b), 0)); return a ? r2(a - whChargedMonth(m)) : null; }
 function rBvi(){
   const rng = $('f-bvi-range').value, cur = thisMonth();
   // window ends at the latest month that has any utility figure
@@ -2800,23 +2801,24 @@ const PAY_FROM = ['Security Bank (BVI)','GCash (MFRG)','Cash','Check'];
 const pbOverdue = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date < today());
 const pbDueSoon = () => DB.Payables.filter(b => b.status !== 'Paid' && b.due_date && b.due_date >= today() && b.due_date <= addDays(today(), 5));
 // ── Waste hauler: monthly payments (stored in Bills Payable, category "Waste hauler") ──
-const whMonth = r => (/^PB-WH-(\d{4}-\d{2})$/.exec(r.id) || [])[1] || String(r.bill_date || r.due_date || r.paid_date || '').slice(0, 7);
+// month of a hauler bill: its own id, else the month written in Billing period / Remarks ("Nov 2026"), else its dates
+const whPeriod = x => { const k = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(20\d{2})\b/i.exec(x || ''); return k ? k[2] + '-' + String('janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(k[1].toLowerCase()) / 3 + 1).padStart(2, '0') : ''; };
+const whAmt = r => num(r.paid_amount) || num(r.amount);
+const whBills = m => DB.Payables.filter(r => r.category === 'Waste hauler' && whMonth(r) === m);   // also the ones added in Bills Payable
+const WH_TEN = t => /\bv52\b|vault 52|toothlu|smile ?grove|akmas|squeeze/i.test([t.tenant_name, t.trade_name].join(' '));   // the only tenants charged for hauling
+const whMonth = r => (/^PB-WH-(\d{4}-\d{2})$/.exec(r.id) || [])[1] || whPeriod(r.billing_period) || String(r.bill_date || r.due_date || r.paid_date || '').slice(0, 7);
 function whRows(){ return DB.Payables.filter(r => r.category === 'Waste hauler').map(r => ({ ...r, m: whMonth(r) })).sort((a, b) => b.m.localeCompare(a.m)); }
 function rWaste(){
-  const amt = r => num(r.paid_amount || r.amount);
-  const rows = whRows(), paid = rows.filter(r => r.status === 'Paid' && amt(r) > 0);
-  const tot = paid.reduce((x, r) => x + amt(r), 0);
-  const last = paid[0];
+  const rows = whRows();
   whTenants(rows);
-  const chg = whChargedMonth;
-  const known = rows.filter(r => amt(r) > 0), tch = known.reduce((x, r) => x + chg(r.m), 0), bvi = tot - tch;
-  const pc = (v, of) => of ? (v / of * 100).toFixed(2) + '%' : '';
-  if (!rows.length) { $('wh-wrap').innerHTML = '<div class="empty">No waste hauler payments yet.<br><br><button class="btn" onclick="whPay()">+ Add payment</button></div>'; return; }
-  const f = v => peso(v).slice(1);
-  $('wh-wrap').innerHTML = `<table class="condensed el-view"><tr><th>Month</th><th class="num">Hauler bill</th><th class="num">Charged to tenants</th><th class="num">Building (BVI)</th><th>Proof</th></tr>
-    ${rows.map(r => { const a = amt(r), c = chg(r.m);
-      return `<tr style="cursor:pointer" onclick="whPay('${r.id}')"><td>${fmtMonth(r.m)}</td><td class="num">${!a ? '<span class="muted">unknown</span>' : f(a)}</td><td class="num">${c ? f(c) : '—'}</td><td class="num"><b>${!a ? '—' : a - c < 0 ? `<span style="color:var(--green-d)">+${f(c - a)} surplus</span>` : f(a - c)}</b></td><td onclick="event.stopPropagation()">${proofThumb(r.proof_url, `whPay('${r.id}')`)}</td></tr>`; }).join('')}
-    <tr style="background:var(--green-l)"><td><b>Total</b> <span class="muted">${paid.length} months</span></td><td class="num"><b>${f(tot)}</b></td><td class="num"><b>${f(tch)}</b></td><td class="num"><b>${f(bvi)}</b> <span class="muted">${pc(bvi, tot)}</span></td><td></td></tr></table>`;
+  if (!rows.length) { $('wh-wrap').innerHTML = '<div class="empty">No waste hauler bills yet.</div>'; return; }
+  const chg = whChargedMonth, f = v => peso(v).slice(1), pc = (v, of) => of ? (v / of * 100).toFixed(2) + '%' : '';
+  const months = [...new Set(rows.map(r => r.m))].map(m => { const L = rows.filter(r => r.m === m); return { m, L, a: r2(L.reduce((x, r) => x + whAmt(r), 0)), c: chg(m), open: L.some(r => r.status !== 'Paid') }; });
+  const known = months.filter(x => x.a > 0), tot = r2(known.reduce((x, r) => x + r.a, 0)), tch = r2(known.reduce((x, r) => x + r.c, 0)), bvi = r2(tot - tch);
+  const pick = m => `$('f-wh-month').value='${m}';rWaste();window.scrollTo({top:0,behavior:'smooth'})`;
+  $('wh-wrap').innerHTML = `<table class="condensed el-view"><tr><th>Month</th><th class="num">Hauler bill</th><th class="num">Charged to tenants</th><th class="num">Building (BVI)</th><th>Bill</th><th>Proof</th></tr>
+    ${months.map(({ m, L, a, c, open }) => `<tr style="cursor:pointer" title="Show this month" onclick="${pick(m)}"><td>${fmtMonth(m)}</td><td class="num">${!a ? '<span class="muted">unknown</span>' : f(a)}${open ? ' <span style="color:var(--red);font-weight:700">unpaid</span>' : ''}</td><td class="num">${c ? f(c) : '—'}</td><td class="num"><b>${!a ? '—' : a - c < 0 ? `<span style="color:var(--green-d)">+${f(c - a)} surplus</span>` : f(a - c)}</b></td><td onclick="event.stopPropagation()">${L.map(r => proofThumb(r.bill_url, `openForm('Payables','${r.id}')`)).join(' ')}</td><td onclick="event.stopPropagation()">${L.map(r => proofThumb(r.proof_url, `whPay('${r.id}')`)).join(' ')}</td></tr>`).join('')}
+    <tr style="background:var(--green-l)"><td><b>Total</b> <span class="muted">${known.length} months</span></td><td class="num"><b>${f(tot)}</b></td><td class="num"><b>${f(tch)}</b></td><td class="num"><b>${f(bvi)}</b> <span class="muted">${pc(bvi, tot)}</span></td><td colspan="2"></td></tr></table>`;
 }
 // hauling charge per tenant per month: per trash bag (₱60) from wh_bag_start, fixed waste_fee before that
 const WH_RATE = () => num(S.wh_bag_rate) || 60;
@@ -2842,8 +2844,8 @@ const WH_PAY = m => DB.Payments.filter(p => String(p.notes || '').includes('Wast
 function whTenants(rows){
   const pe = $('f-wh-month'); if (!pe.value) pe.value = (rows.find(r => num(r.paid_amount || r.amount)) || {}).m || thisMonth();
   const m = pe.value, perBag = m >= WH_BAG_START(), rate = WH_RATE();
-  const bill = DB.Payables.find(x => x.id === 'PB-WH-' + m), billAmt = bill ? num(bill.paid_amount || bill.amount) : 0;
-  const ts = perBag ? activeTenants() : activeTenants().filter(t => whCharge(t, m) > 0);
+  const bills = whBills(m), bill = bills[0], billAmt = r2(bills.reduce((x, b) => x + whAmt(b), 0));
+  const ts = activeTenants().filter(t => whCharge(t, m) > 0 || (perBag && WH_TEN(t)));   // a charge already entered for someone else stays visible
   const pays = WH_PAY(m);
   const coll = ts.reduce((x, t) => x + whCharge(t, m), 0), got = pays.reduce((x, p) => x + num(p.amount), 0);
   const bags = perBag ? ts.reduce((x, t) => x + num((whLog(t.id, m) || {}).bags), 0) : 0;
@@ -2851,6 +2853,9 @@ function whTenants(rows){
   $('wh-kpis').innerHTML = k('Hauler bill', billAmt ? peso(billAmt) : '—', bill ? '' : 'no bill yet')
     + k('Charged to tenants', peso(coll), (perBag ? bags + ' bags × ' + peso(rate) + ' · ' : '') + (coll - got > 0 ? peso(coll - got) + ' unpaid' : coll ? 'all paid' : ''), coll && got >= coll ? 'good' : '')
     + k('Building (BVI)', billAmt ? peso(billAmt - coll) : '—', billAmt ? ((billAmt - coll) / billAmt * 100).toFixed(2) + '% of the bill' : '', 'bad');
+  const pics = bills.flatMap(b => [[b.bill_url, 'Hauler bill'], [b.proof_url, 'Proof of payment']].filter(x => x[0]).map(([u, l]) => `<figure style="margin:0"><figcaption class="muted" style="margin-bottom:4px">${l}${b.status === 'Paid' ? '' : ' · <b style="color:var(--red)">unpaid</b>'}</figcaption><img src="${esc(isPdf(u) && /res\.cloudinary\.com/.test(u) ? pdfPage(u, 1) : u)}" alt="${l}" title="Click to enlarge" style="max-height:340px;max-width:100%;border:1px solid var(--border);border-radius:6px;cursor:zoom-in" onclick="openProof('${esc(u)}')"></figure>`));
+  const noCopy = bills.find(b => !b.bill_url);
+  $('wh-bill').innerHTML = `<h3 style="margin:0 0 10px">Hauler bill · ${fmtMonth(m)}</h3>${pics.length ? `<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">${pics.join('')}</div>` : ''}${!bills.length ? `<span class="muted">No bill yet.</span> <a href="#" onclick="openForm('Payables',null,{category:'Waste hauler',billing_period:'${fmtMonth(m)}',status:'Unpaid'});return false">+ Add bill</a>` : noCopy ? `<div style="margin-top:8px"><span class="muted">No copy of the bill attached.</span> <a href="#" onclick="openForm('Payables','${noCopy.id}');return false">+ attach</a></div>` : ''}`;
   if (!ts.length) { $('wh-ten').innerHTML = `<div class="empty">${bill ? 'No tenant hauling charges for ' + fmtMonth(m) + '.' : 'No hauler bill yet for ' + fmtMonth(m) + '.'}</div>`; return; }
   $('wh-ten').innerHTML = `<table class="condensed el-view"><tr><th>Tenant</th>${perBag ? `<th class="num">Bags <span class="muted" style="text-transform:none">(${peso(rate)}/bag)</span></th>` : ''}<th class="num">Amount</th><th>Payment</th><th>Proof</th></tr>
     ${ts.map(t => { const p = pays.find(x => x.tenant_id === t.id), a = whCharge(t, m), l = whLog(t.id, m) || {};
@@ -2916,7 +2921,7 @@ async function whSave(){
   const r = id ? DB.Payables.find(x => x.id === id) || {} : {};
   if (!m) return toast('Pick the month');
   if (!a && !(id && r.status === 'Paid')) return toast('Enter the amount');
-  if (!id && DB.Payables.some(x => x.id === 'PB-WH-' + m)) return toast(fmtMonth(m) + ' is already recorded — click it to edit');
+  if (!id && whBills(m).length) return toast(fmtMonth(m) + ' is already recorded — click it to edit');
   if (!proofPicked && !r.proof_url && !(id && r.status === 'Paid')) return toast('Attach the proof of payment first');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
