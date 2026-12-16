@@ -3468,7 +3468,7 @@ function rBilling(){
     left = r2(left + pay(c.ewt, ['rent', 'cusa', 'open']));
     const rentLeft = bucket.rent, cusaLeft = bucket.cusa, openLeft = bucket.open;
     let pd = r2(openLeft + pastU), due = r2(openLeft + rentLeft + cusaLeft + u.pastTotal + u.curTotal + num(c.other_amt) + num(c.penalty) - left);
-    if (pdSheetOn()) { const sp = pdSheetTotal(t.id); due = r2(due - pd + sp); pd = sp; }   // past due from the sheet
+    if (pdSheetOn()) { const kept = pdKeepsUtil(t), sp = r2(pdSheetTotal(t.id) + allU.filter(r => (r[4] || '') < cut && r[1] > 0 && kept(r[3])).reduce((x, r) => x + r[1], 0)); due = r2(due - pd + sp); pd = sp; }   // past due from the sheet
     tot += due;
     const pv = (full, rem) => !full ? '<span class="muted">—</span>' : rem > 0.004 ? peso(rem).slice(1) : '<span style="color:var(--green-d);font-weight:700">Paid</span>';
     const b = DB.Bills.find(x => x.tenant_id === t.id && x.period === P);
@@ -3652,9 +3652,7 @@ function soaRows(bill, noSheetPD){
   u.cur.forEach(r => { rows.push(Object.assign([r[3], r[1]], { pay: r[5] })); scope.add(r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()); });
   if (left > 0.004) rows.push(['LESS: ADVANCE PAYMENT / CREDIT', -left]);
   if (pdSheetOn() && !noSheetPD) {   // the sheet's PastDue rows replace the computed past due lines
-    // Squeeze Spot: unpaid utilities from older months (e.g. Oct waste ₱1,000) stay, unless the sheet's remarks already list that utility
-    const typed = pdSheetRows(t.id).map(r => String(r.description || '')).join(' ').toUpperCase(), keepUtil = /squeeze/i.test([t.tenant_name, t.trade_name].join(' '));
-    const keep = r => keepUtil && ['elec', 'waste'].includes(r.pay?.type) && !typed.includes((/WASTE|PRIMEWATER|MERALCO/i.exec(r[0]) || ['?'])[0].toUpperCase());
+    const kept = pdKeepsUtil(t), keep = r => ['elec', 'waste'].includes(r.pay?.type) && kept(r[0]);
     for (let i = rows.length - 1; i >= 0; i--) if (/^PAST DUE/i.test(rows[i][0]) && !keep(rows[i])) rows.splice(i, 1);
     if (!rows.some(r => /^PAST DUE/i.test(r[0]))) scope.delete('PAST DUE');
     const sp = pdSheetRows(t.id).map(r => Object.assign([String(r.description || '').trim() ? `PAST DUE: ${String(r.description).trim()}` : 'PAST DUE', num(r.amount)], { pay: { type: 'pd', desc: String(r.description || '').trim() || 'PAST DUE' }, od: num(r.amount) > 0 }));
@@ -3687,6 +3685,13 @@ const pdMatch = (r, t) => {   // match by tenant_id, or by the tenant / business
 };
 const pdSheetRows = tid => { const t = tn(tid) || { id: tid }; return pdTab().map(r => ({ ...r, amount: r.amount ?? r.due, description: r.description || r.remarks || '' })).filter(r => pdMatch(r, t) && !/^paid$/i.test(String(r.status || '').trim()) && num(r.amount) && !pdPaidDesc(tid, String(r.description || '').trim() || 'PAST DUE')); };
 const pdSheetTotal = tid => r2(pdSheetRows(tid).reduce((x, r) => x + num(r.amount), 0));
+// Squeeze Spot: unpaid utilities from older months (e.g. Oct waste ₱1,000) stay as past due next to the sheet's PAST DUE tab,
+// unless the sheet's remarks already list that utility. Used by the SOA and by the SOA table.
+function pdKeepsUtil(t){
+  if (!/squeeze/i.test([t.tenant_name, t.trade_name].join(' '))) return () => false;
+  const typed = pdSheetRows(t.id).map(r => String(r.description || '')).join(' ').toUpperCase();
+  return d => !typed.includes((/WASTE|PRIMEWATER|MERALCO/i.exec(d) || ['?'])[0].toUpperCase());
+}
 function soaPastDue(t, m, raw){
   const P = due1(t) ? nextMonthOf(m) : m;
   const bill = DB.Bills.find(x => x.tenant_id === t.id && x.period === P) || { ...computeBill(t, P, {}), id: '', tenant_id: t.id, period: P, bill_date: today(), due_date: today() };
