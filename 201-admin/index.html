@@ -2280,7 +2280,7 @@ function rMeralco(){
       : c.b ? `<button class="btn sm" onclick="elPay('${c.b.id}')">Mark paid</button>` : '<span class="muted">save first</span>';
     return `<tr><td style="white-space:nowrap">${esc(mt.unit)}</td><td><a href="#" style="color:var(--ink);text-decoration:none" onclick="openForm('Meters','${mt.id}');return false"><b>${esc(meterName(mt))}</b></a>${meterLabel(mt) ? ` <span class="muted">${esc(meterLabel(mt))}</span>` : ''}${c.b && c.b.needs_reading === 'Yes' ? '<div style="color:var(--amber);font-size:12px;font-weight:700">⚠ Needs actual reading</div>' : ''}</td>
       <td class="num"><input class="grid-in" data-m="${mt.id}" data-k="curr" value="${esc(c.curr)}" inputmode="decimal"></td>
-      <td id="el-ph-${mt.id}" style="white-space:nowrap">${elGridPhCell(mt.id)}</td>
+      <td id="el-ph-${mt.id}" style="min-width:190px">${elGridPhCell(mt.id)}</td>
       <td class="num"><input class="grid-in" data-m="${mt.id}" data-k="prev" value="${esc(c.prev)}" inputmode="decimal" title="Filled from last month — change only if needed"></td>
       <td class="num" id="el-u-${mt.id}">${c.usage == null ? '' : c.usage.toLocaleString('en-PH',{minimumFractionDigits:1})}</td>
       <td class="num"><input class="grid-in" style="width:84px" data-m="${mt.id}" data-k="amount_override" value="${esc(c.ov ?? '')}" placeholder="—" title="Only if the amount is fixed. Leave blank to compute usage × rate."></td>
@@ -2339,15 +2339,42 @@ function elView(per, rate, tenantM, bldgM){
 const elGridPh = mid => { const g = elGrid[mid]; if (g && g.photo_url != null) return String(g.photo_url).split(/\s+/).filter(Boolean); return elPhotos(elBill(mid, $('f-el-period').value)); };
 function elGridPhCell(mid){
   const ph = elGridPh(mid);
-  return `${ph.map((u, i) => `<span style="position:relative;display:inline-block;margin-right:4px"><img class="thumb" src="${esc(u)}" alt="meter" onclick="openProof('${esc(u)}')"><a href="#" title="Remove" style="position:absolute;top:-6px;right:-6px;background:#fff;border:1px solid var(--line);border-radius:50%;width:16px;height:16px;line-height:14px;text-align:center;font-size:11px;text-decoration:none;color:var(--ink)" onclick="elGridPhDel('${mid}',${i});return false">×</a></span>`).join('')}<label class="attach" style="cursor:pointer">${ph.length ? '+' : '+ photo'}<input type="file" accept="image/*" multiple style="display:none" onchange="elGridPhAdd('${mid}',this)"></label>`;
+  return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:nowrap">${ph.map((u, i) => `<span style="position:relative;display:inline-block"><img class="thumb" src="${esc(u)}" alt="meter" onclick="openProof('${esc(u)}')"><a href="#" title="Remove" style="position:absolute;top:-6px;right:-6px;background:#fff;border:1px solid var(--line);border-radius:50%;width:16px;height:16px;line-height:14px;text-align:center;font-size:11px;text-decoration:none;color:var(--ink)" onclick="elGridPhDel('${mid}',${i});return false">×</a></span>`).join('')}${phZone('g:' + mid, ph.length)}</div>`;
 }
-async function elGridPhAdd(mid, inp){
-  const files = [...inp.files]; if (!files.length) return;
+async function elGridPhAdd(mid, files){
+  files = [...files]; if (!files.length) return;
   const cell = $('el-ph-' + mid), urls = elGridPh(mid); cell.innerHTML = '<span class="muted" style="font-size:12px">Uploading…</span>';
   try { for (const f of files) urls.push(await uploadProof(f)); (elGrid[mid] ||= {}).photo_url = urls.join('\n'); }
   catch(e){ toast(e.message); }
   cell.innerHTML = elGridPhCell(mid);
 }
+// drop / paste / click zone for meter photos: 'g:<meterId>' = reading grid, 'm' = photo modal
+let phActive = null;
+function phZone(key, small, big){
+  return `<div class="dropzone phz" data-phz="${key}" tabindex="0" style="display:inline-block;vertical-align:middle;padding:${big ? '18px 16px' : '6px 10px'};min-width:${big ? '100%' : '0'};box-sizing:border-box;cursor:pointer;text-align:center">
+    <input type="file" accept="image/*" multiple hidden><b style="font-size:12px">${small ? '+ add' : 'Drop, paste or click'}</b>${big ? '<span>Drag a photo here, press Ctrl/⌘+V to paste, or click to choose files</span>' : ''}</div>`;
+}
+function phFiles(key, files){
+  files = [...files].filter(f => /^image\//.test(f.type)); if (!files.length) return toast('Use an image');
+  files = files.map(f => f.name && f.name !== 'image.png' ? f : new File([f], `meter-${today()}.png`, { type: f.type }));
+  if (key === 'm') elPhAdd(files); else elGridPhAdd(key.slice(2), files);
+}
+document.addEventListener('click', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (!z || e.target.tagName === 'INPUT') return; phActive = z.dataset.phz; z.querySelector('input[type=file]').click(); });
+document.addEventListener('change', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z && e.target.files) { phFiles(z.dataset.phz, e.target.files); e.target.value = ''; } });
+document.addEventListener('mouseover', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z) phActive = z.dataset.phz; });
+document.addEventListener('focusin', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z) phActive = z.dataset.phz; });
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z) { e.preventDefault(); z.classList.add('over'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (z) z.classList.remove('over'); });
+document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('[data-phz]'); if (!z) return; e.preventDefault(); z.classList.remove('over'); phFiles(z.dataset.phz, e.dataTransfer.files); });
+document.addEventListener('paste', e => {
+  const zs = [...document.querySelectorAll('[data-phz]')]; if (!zs.length) return;
+  if ($('proof-zone') && $('ovl').classList.contains('on')) return;   // a proof-of-payment box is open: it takes the paste
+  const files = [...(e.clipboardData?.items || [])].filter(i => i.kind === 'file' && /^image\//.test(i.type)).map(i => i.getAsFile());
+  if (!files.length) return;
+  const key = zs.some(z => z.dataset.phz === phActive) ? phActive : zs.length === 1 ? zs[0].dataset.phz : null;
+  if (!key) return toast('Point at the meter’s photo box first, then paste');
+  e.preventDefault(); e.stopImmediatePropagation(); phFiles(key, files); toast('Photo pasted');
+}, true);
 function elGridPhDel(mid, i){ const urls = elGridPh(mid); urls.splice(i, 1); (elGrid[mid] ||= {}).photo_url = urls.join('\n'); $('el-ph-' + mid).innerHTML = elGridPhCell(mid); }
 const elPhotos = b => String((b && b.photo_url) || '').split(/\s+/).filter(Boolean);
 let elPh = null;
@@ -2363,10 +2390,10 @@ function elPhotoForm(id){
 function elPhRender(){
   $('m-body').innerHTML = `<div class="muted" style="margin-bottom:8px">Photo of the submeter showing the current reading. Shows on the ${UTIL} invoice.</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">${elPh.urls.map((u, i) => `<div style="position:relative"><img src="${esc(u)}" style="height:150px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in" onclick="openProof('${esc(u)}')"><button class="btn sm ghost" style="position:absolute;top:4px;right:4px;background:#fff" title="Remove" onclick="elPh.urls.splice(${i},1);elPhRender()">×</button></div>`).join('') || '<span class="muted">No photo yet.</span>'}</div>
-    <div style="margin-top:12px"><label class="btn ghost sm" style="cursor:pointer">+ Add photo<input type="file" accept="image/*" multiple style="display:none" onchange="elPhAdd(this)"></label> <span id="elph-st" class="muted" style="font-size:12px"></span></div>`;
+    <div style="margin-top:12px">${phZone('m', 0, true)} <span id="elph-st" class="muted" style="font-size:12px"></span></div>`;
 }
-async function elPhAdd(inp){
-  const files = [...inp.files]; if (!files.length) return;
+async function elPhAdd(files){
+  files = [...files]; if (!files.length) return;
   $('elph-st').textContent = `Uploading ${files.length}…`; $('elph-save').disabled = true;
   try { for (const f of files) elPh.urls.push(await uploadProof(f)); elPhRender(); }
   catch(e){ toast(e.message); $('elph-st').textContent = ''; } finally { $('elph-save').disabled = false; }
