@@ -14,7 +14,7 @@ const SCHEMA = {
   EmailLog: ['id','date','tenant_id','type','to','cc','subject','status','by','updated'],
   Payables:    ['id','category','payee','account_no','billing_period','bill_date','due_date','amount','status','paid_date','paid_amount','method','paid_from','reference','bill_url','proof_url','notes','updated'],
   Meters:      ['id','utility','unit','label','tenant_id','payer','type','sort','active','notes','updated'],
-  ElecBills:   ['id','period','meter_id','prev','curr','rate','amount_override','amount','status','needs_reading','paid_date','paid_amount','method','paid_to','reference','proof_url','notes','updated'],
+  ElecBills:   ['id','period','meter_id','prev','curr','rate','amount_override','amount','status','needs_reading','paid_date','paid_amount','method','paid_to','reference','proof_url','notes','updated','photo_url'],
   Disbursements: ['id','date','description','category','vendor','amount','paid_by','receipt_url','status','reimbursed_date','reimbursed_ref','reimbursed_proof','notes','updated','fund_id','doc_type','doc_no','charge_to','vendor_tin','vendor_address'],
   Funds:       ['id','date','amount','source','purpose','reference','proof_url','notes','updated','mode'],
   'PAST DUE': ['Business name','Due','REMARKS'],

@@ -2317,17 +2317,121 @@ function elView(per, rate, tenantM, bldgM){
     const flag = bills.some(b => b.needs_reading === 'Yes') ? ' <span class="warn" title="Needs actual reading">⚠</span>' : '';
     g.sortKey = paidAll ? (pb.paid_date || '') : '9999';
     const det = UTIL === 'Primewater' ? bills.map(b => b.notes).filter(Boolean).join(' · ') : '';
-    return g.html = `<tr><td><b>${esc(meterName(g.ms[0]))}</b>${flag}${det ? `<div class="muted" style="font-size:12px">${esc(det)}</div>` : ''}</td><td class="num"><b>${amount ? peso(amount).slice(1) : '—'}</b></td><td style="white-space:nowrap">${st}</td><td style="white-space:nowrap">${pb && pb.paid_date ? fmtDate(pb.paid_date) : ''}</td><td style="white-space:nowrap">${esc((pb && pb.paid_to) || (bills.find(b => b.paid_to) || {}).paid_to || '')}</td><td>${proof}</td></tr>`;
+    const photos = UTIL === 'Primewater' ? '' : cs.map(y => { const ph = elPhotos(y.c.b), lb = cs.length > 1 ? `<span class="muted" style="font-size:11px">${esc(meterLabel(y.mt) || y.mt.unit)}</span> ` : '';
+      return !y.c.b ? `<div>${lb}<span class="muted" style="font-size:11px">no reading</span></div>` : `<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">${lb}${ph.map(u => `<img class="thumb" src="${esc(u)}" alt="meter" onclick="event.stopPropagation();elPhotoForm('${y.c.b.id}')">`).join('')}<a href="#" class="attach" onclick="elPhotoForm('${y.c.b.id}');return false">${ph.length ? 'edit' : '+ photo'}</a></div>`; }).join('');
+    const inv = UTIL === 'Primewater' || !amount ? '' : `<button class="btn sm ghost" onclick="elInvoice('${g.ms.map(m => m.id).join(',')}')">Invoice</button>`;
+    return g.html = `<tr><td><b>${esc(meterName(g.ms[0]))}</b>${flag}${det ? `<div class="muted" style="font-size:12px">${esc(det)}</div>` : ''}</td><td class="num"><b>${amount ? peso(amount).slice(1) : '—'}</b></td><td style="white-space:nowrap">${st}</td><td style="white-space:nowrap">${pb && pb.paid_date ? fmtDate(pb.paid_date) : ''}</td><td style="white-space:nowrap">${esc((pb && pb.paid_to) || (bills.find(b => b.paid_to) || {}).paid_to || '')}</td><td>${proof}</td>${UTIL === 'Primewater' ? '' : `<td>${photos}</td><td>${inv}</td>`}</tr>`;
   });
   // Primewater: hide a meter before its start month (meter notes "Starts Nov 2026")
   groups.forEach((g, i) => { const m = UTIL === 'Primewater' && /Starts\s+(\w{3})\w*\s+(\d{4})/i.exec(g.ms[0].notes || ''); if (m) { const st = m[2] + '-' + String('janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(m[1].toLowerCase()) / 3 + 1).padStart(2, '0'); if (per < st) rows[i] = ''; } });
   const rowsSorted = groups.map((g, i) => [g.sortKey, i, rows[i]]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]).map(x => x[2]).join('');
   const bl = bldgM.map(mt => { const c = elCalc(mt, per, rate); return `<tr><td>${esc(meterName(mt))} <span class="muted">${esc(mt.unit)} · ${kwh(c.usage)}</span></td><td class="num">${c.amount ? peso(c.amount).slice(1) : '—'}</td><td colspan="4"></td></tr>`; }).join('');
-  $('el-wrap').innerHTML = `<table class="el-view condensed"><tr><th>Tenant</th><th class="num">Amount due</th><th>Payment</th><th>Payment date</th><th>Paid to</th><th>Proof</th></tr>${rowsSorted}
-    <tr style="background:var(--green-l)"><td><b>Total collectible</b></td><td class="num"><b id="el-tot">—</b></td><td colspan="4"></td></tr>
-    ${UTIL === 'Primewater' ? '' : `<tr><td colspan="6" class="muted" style="padding-top:18px"><b>Building (BVI)</b></td></tr>${bl}
-    <tr><td>201 Brookland Bldg. <span class="muted">common areas</span></td><td class="num" id="el-common-v">—</td><td colspan="4"></td></tr>
-    <tr style="background:#FFF8E1"><td><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td colspan="4"></td></tr>`}</table>`;
+  const xc = UTIL === 'Primewater' ? 4 : 6;
+  $('el-wrap').innerHTML = `<table class="el-view condensed"><tr><th>Tenant</th><th class="num">Amount due</th><th>Payment</th><th>Payment date</th><th>Paid to</th><th>Proof</th>${UTIL === 'Primewater' ? '' : '<th>Meter photo</th><th></th>'}</tr>${rowsSorted}
+    <tr style="background:var(--green-l)"><td><b>Total collectible</b></td><td class="num"><b id="el-tot">—</b></td><td colspan="${xc}"></td></tr>
+    ${UTIL === 'Primewater' ? '' : `<tr><td colspan="8" class="muted" style="padding-top:18px"><b>Building (BVI)</b></td></tr>${bl.replace(/<td colspan="4"><\/td>/g, '<td colspan="6"></td>')}
+    <tr><td>201 Brookland Bldg. <span class="muted">common areas</span></td><td class="num" id="el-common-v">—</td><td colspan="6"></td></tr>
+    <tr style="background:#FFF8E1"><td><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td colspan="6"></td></tr>`}</table>`;
+}
+// ── Submeter photos (one or more per meter per month) ──
+const elPhotos = b => String((b && b.photo_url) || '').split(/\s+/).filter(Boolean);
+let elPh = null;
+function elPhotoForm(id){
+  const b = byId('ElecBills', id), mt = byId('Meters', b.meter_id) || {};
+  elPh = { id, urls: elPhotos(b) };
+  $('modal').classList.remove('wide'); $('m-body').className = 'body one';
+  $('m-title').textContent = `Meter photo · ${meterName(mt)}${meterLabel(mt) ? ' – ' + meterLabel(mt) : ''} · ${fmtMonth(b.period)}`;
+  elPhRender();
+  $('m-foot').innerHTML = `<button class="btn ghost" onclick="closeForm()">Cancel</button><button class="btn" id="elph-save" onclick="elPhotoSave()">Save</button>`;
+  $('ovl').classList.add('on');
+}
+function elPhRender(){
+  $('m-body').innerHTML = `<div class="muted" style="margin-bottom:8px">Photo of the submeter showing the current reading. Shows on the ${UTIL} invoice.</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">${elPh.urls.map((u, i) => `<div style="position:relative"><img src="${esc(u)}" style="height:150px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in" onclick="openProof('${esc(u)}')"><button class="btn sm ghost" style="position:absolute;top:4px;right:4px;background:#fff" title="Remove" onclick="elPh.urls.splice(${i},1);elPhRender()">×</button></div>`).join('') || '<span class="muted">No photo yet.</span>'}</div>
+    <div style="margin-top:12px"><label class="btn ghost sm" style="cursor:pointer">+ Add photo<input type="file" accept="image/*" multiple style="display:none" onchange="elPhAdd(this)"></label> <span id="elph-st" class="muted" style="font-size:12px"></span></div>`;
+}
+async function elPhAdd(inp){
+  const files = [...inp.files]; if (!files.length) return;
+  $('elph-st').textContent = `Uploading ${files.length}…`; $('elph-save').disabled = true;
+  try { for (const f of files) elPh.urls.push(await uploadProof(f)); elPhRender(); }
+  catch(e){ toast(e.message); $('elph-st').textContent = ''; } finally { $('elph-save').disabled = false; }
+}
+async function elPhotoSave(){
+  const b = byId('ElecBills', elPh.id), btn = $('elph-save'); btn.disabled = true; btn.textContent = 'Saving…';
+  try { await save('ElecBills', { ...b, photo_url: elPh.urls.join('\n') }); closeForm(); rMeralco(); toast('Meter photo saved'); }
+  catch(e){ toast('Save failed: ' + e.message); btn.disabled = false; btn.textContent = 'Save'; }
+}
+// ── Meralco billing invoice for one tenant (their meters, rate computation, payment details, meter photos + the Meralco bill) ──
+function elInvData(ids){
+  const per = $('f-el-period').value, P = DB.ElecPeriods.find(p => p.id === perId(per)) || {};
+  const rate = P.rate || $('el-rate')?.value || '';
+  const ms = ids.split(',').map(id => byId('Meters', id)).filter(Boolean);
+  const lines = ms.map(mt => ({ mt, c: elCalc(mt, per, rate) }));
+  const t = tn(ms[0].tenant_id) || {};
+  const bill = P.bill_url ? (isPdf(P.bill_url) && /res\.cloudinary\.com/.test(P.bill_url) ? pdfPage(P.bill_url, 1) : (isPdf(P.bill_url) ? '' : P.bill_url)) : '';
+  return { per, P, rate, ms, lines, t, name: meterName(ms[0]), total: r2(lines.reduce((x, y) => x + y.c.amount, 0)),
+    photos: lines.flatMap(y => elPhotos(y.c.b)), bill };
+}
+function elInvHTML(D){
+  const d = v => v ? fmtDate(v).replace(/^(\w{3}) (\d+), (\d{4})$/, '$2 $1 $3') : '—';
+  const n1 = v => v === '' || v == null ? '' : num(v).toLocaleString('en-PH', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const n2 = v => num(v).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const per = String(D.P.reading_period || D.P.billing_period || '').replace(/\s*[–—-]\s*/, ' to ').replace(/\b([A-Z][a-z]{2})\w* (\d{1,2}),? (\d{4})/g, '$2 $1 $3');
+  const td = 'border:1px solid #000;padding:2px 8px', th = td + ';font-weight:400;text-align:center';
+  const imgs = [...D.photos, ...(D.bill ? [D.bill] : [])];
+  return `<div class="elinv" style="font-family:Calibri,Carlito,Arial,sans-serif;font-size:15px;color:#000;background:#fff;padding:56px 50px 40px;width:794px;box-sizing:border-box">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start">
+    <img src="${SOA_ASSET('201-brookland-logo.png')}" alt="201 Brookland" style="height:118px">
+    <div style="text-align:right;padding-top:38px"><div>${esc(UTIL.toUpperCase())} BILLING INVOICE</div><div style="font-size:30px;font-weight:700;margin-top:4px">${peso(D.total)}</div></div></div>
+  <div style="display:flex;justify-content:space-between;margin-top:40px"><div>${esc(D.t.floor || D.ms[0].unit || '')}<div style="font-weight:700;font-size:16px;margin-top:2px">${esc(D.name)}</div></div><div style="text-align:right">Bill Date<div style="font-weight:700;font-size:16px;margin-top:2px">${d(D.P.billing_date)}</div></div></div>
+  <div style="display:flex;justify-content:space-between;margin-top:42px"><div>Billing Period<div style="font-weight:700;font-size:16px;margin-top:2px">${esc(per || '—')}</div></div><div style="text-align:right">Due Date<div style="font-weight:700;font-size:16px;margin-top:2px">${d(D.P.due_date)}</div></div></div>
+  <table style="width:100%;border-collapse:collapse;margin-top:34px;font-size:15px"><tr><th style="${th};width:30%"></th><th style="${th}">Current</th><th style="${th}">Previous</th><th style="${th}">Usage</th><th style="${th}">per${esc(UNIT())}</th><th style="${th}">Amount Due</th></tr>
+  ${D.lines.map(({ mt, c }) => `<tr><td style="${td}">${esc(meterName(mt))}${meterLabel(mt) ? ' - ' + esc(meterLabel(mt)) : ''}</td><td style="${td};text-align:center;font-weight:700">${n1(c.curr)}</td><td style="${td};text-align:center;font-weight:700">${n1(c.prev)}</td><td style="${td};text-align:center;font-weight:700">${n1(c.usage)}</td><td style="${td};text-align:center;font-weight:700">${c.ov !== '' && c.ov != null ? 'fixed' : n2(D.rate)}</td><td style="${td};text-align:right;font-weight:700">${n2(c.amount)}</td></tr>`).join('')}</table>
+  <div style="background:#E6F0DE;margin-top:22px;padding:6px 6px;display:grid;grid-template-columns:1fr 150px 150px 150px;align-items:end">
+    <div><b style="font-size:16px">Rate Computation</b><div>201 Brookland Bill</div></div>
+    <div style="text-align:center">Total Usage<div style="font-weight:700">${D.P.meralco_kwh ? num(D.P.meralco_kwh).toLocaleString('en-PH') : '—'}</div></div>
+    <div style="text-align:center">rate per${esc(UNIT())}<div style="font-style:italic">${D.rate ? n2(D.rate) : '—'}</div></div>
+    <div style="text-align:right">Total Bill<div style="font-weight:700">${D.P.meralco_total ? n2(D.P.meralco_total) : '—'}</div></div></div>
+  <div style="background:#E6F0DE;margin-top:14px;padding:6px 6px 10px">
+    <b style="font-size:16px">Payment Details</b>
+    <div style="display:grid;grid-template-columns:1fr 1fr;line-height:1.6;margin-top:2px"><div>SECURITY BANK<br>BROOKLAND VENTURES, INC.<br>0000054207660</div><div>GCASH<br>MAY FRANCIA R. GONZALES<br>09778290053</div></div>
+    <div style="font-style:italic;font-size:13px;margin-top:10px">*If you already paid kindly send a proof of payment to viber 09778290053 or brooklanddevcorp@gmail.com</div></div>
+  ${imgs.length ? `<div style="display:grid;grid-template-columns:repeat(${Math.min(3, imgs.length)},1fr);gap:10px;margin-top:14px">${imgs.map(u => `<img src="${esc(u)}" crossorigin="anonymous" style="width:100%;max-height:${imgs.length > 3 ? 300 : 420}px;object-fit:contain">`).join('')}</div>` : ''}
+  </div>`;
+}
+let elInvIds = '';
+function elInvoice(ids){
+  elInvIds = ids; const D = elInvData(ids);
+  $('modal').classList.add('wide'); $('m-body').className = 'body one';
+  $('m-title').textContent = `${UTIL} invoice · ${D.name} · ${fmtMonth(D.per)}`;
+  const miss = D.lines.filter(y => !elPhotos(y.c.b).length).map(y => meterLabel(y.mt) || y.mt.unit);
+  $('m-body').innerHTML = `${miss.length || !D.bill ? `<div class="muted" style="margin-bottom:6px">${miss.length ? `<b style="color:var(--amber)">No meter photo:</b> ${esc(miss.join(', '))}. ` : ''}${!D.bill ? `<b style="color:var(--amber)">No ${UTIL} bill uploaded</b> for ${fmtMonth(D.per)} (add it in the history table below).` : ''}</div>` : ''}<div class="soa-wrap" style="overflow:auto"><div style="width:794px;margin:0 auto;box-shadow:0 1px 6px rgba(0,0,0,.15)">${elInvHTML(D)}</div></div>`;
+  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="elInvSave('pdf',this)">PDF</button><button class="btn ghost" onclick="elInvSave('jpg',this)">JPG</button><button class="btn ghost" onclick="elInvSave('copy',this)">Copy image</button></div><button class="btn ghost" onclick="closeForm()">Close</button>`;
+  $('ovl').classList.add('on');
+}
+async function elInvCanvas(){
+  const h2c = await loadH2C(), D = elInvData(elInvIds);
+  const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff';
+  box.innerHTML = elInvHTML(D); document.body.appendChild(box);
+  box.firstElementChild.style.minHeight = '1123px';
+  await Promise.all([...box.querySelectorAll('img')].map(i => i.complete ? 0 : new Promise(r => { i.onload = i.onerror = r; })));
+  try { return await h2c(box, { scale: 2, backgroundColor: '#ffffff', useCORS: true }); } finally { box.remove(); }
+}
+async function elInvSave(kind, btn){
+  const l = btn.textContent; btn.disabled = true; btn.textContent = 'Saving…';
+  const D = elInvData(elInvIds), name = [`${UTIL} Invoice`, String(D.name).replace(/[\\/:*?"<>|]/g, '-'), fmtMonth(D.per)].join(' - ');
+  try {
+    const c = await elInvCanvas();
+    if (kind === 'jpg') { const a = document.createElement('a'); a.href = c.toDataURL('image/jpeg', 0.92); a.download = name + '.jpg'; a.click(); }
+    else if (kind === 'copy') { const blob = await new Promise(r => c.toBlob(r, 'image/png')); await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Invoice image copied'); }
+    else {
+      const jsPDF = await loadJsPDF(), doc = new jsPDF({ unit: 'pt', format: 'a4' });
+      const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+      let w = W, h = W * c.height / c.width; if (h > H) { h = H; w = H * c.width / c.height; }
+      doc.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', (W - w) / 2, 0, w, h); doc.save(name + '.pdf');
+    }
+  } catch(e){ toast(kind === 'copy' ? 'Copy not allowed here — use JPG instead' : e.message); }
+  finally { btn.disabled = false; btn.textContent = l; }
 }
 function elUpdateAll(){
   const per = $('f-el-period').value, rate = $('el-rate').value, ms = activeMeters();
