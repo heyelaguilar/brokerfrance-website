@@ -3652,8 +3652,11 @@ function soaRows(bill, noSheetPD){
   u.cur.forEach(r => { rows.push(Object.assign([r[3], r[1]], { pay: r[5] })); scope.add(r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()); });
   if (left > 0.004) rows.push(['LESS: ADVANCE PAYMENT / CREDIT', -left]);
   if (pdSheetOn() && !noSheetPD) {   // the sheet's PastDue rows replace the computed past due lines
-    for (let i = rows.length - 1; i >= 0; i--) if (/^PAST DUE/i.test(rows[i][0])) rows.splice(i, 1);
-    scope.delete('PAST DUE');
+    // Squeeze Spot: unpaid utilities from older months (e.g. Oct waste ₱1,000) stay, unless the sheet's remarks already list that utility
+    const typed = pdSheetRows(t.id).map(r => String(r.description || '')).join(' ').toUpperCase(), keepUtil = /squeeze/i.test([t.tenant_name, t.trade_name].join(' '));
+    const keep = r => keepUtil && ['elec', 'waste'].includes(r.pay?.type) && !typed.includes((/WASTE|PRIMEWATER|MERALCO/i.exec(r[0]) || ['?'])[0].toUpperCase());
+    for (let i = rows.length - 1; i >= 0; i--) if (/^PAST DUE/i.test(rows[i][0]) && !keep(rows[i])) rows.splice(i, 1);
+    if (!rows.some(r => /^PAST DUE/i.test(r[0]))) scope.delete('PAST DUE');
     const sp = pdSheetRows(t.id).map(r => Object.assign([String(r.description || '').trim() ? `PAST DUE: ${String(r.description).trim()}` : 'PAST DUE', num(r.amount)], { pay: { type: 'pd', desc: String(r.description || '').trim() || 'PAST DUE' }, od: num(r.amount) > 0 }));
     if (sp.length) { rows.unshift(...sp); const rest = [...scope]; scope.clear(); ['PAST DUE', ...rest].forEach(x => scope.add(x)); }
   }
