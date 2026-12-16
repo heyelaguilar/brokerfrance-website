@@ -68,7 +68,8 @@ async function sheetsFromEnv() {
     if (!r.ok) {
       let msg = text.slice(0, 300);
       try { msg = JSON.parse(text).error.message; } catch { if (/^\s*</.test(text)) msg = 'Google rejected the request (check BROOKLAND_SHEET_ID)'; }
-      if (r.status === 403) msg += ' — share the sheet with ' + sa.client_email + ' as Editor';
+      const where = (decodeURIComponent(path).match(/'([^']+)'!/) || [])[1];
+      if (r.status === 403) msg += (method === 'GET' ? ' (reading' : ' (saving') + (where ? ` the "${where}" tab` : '') + ') — ' + sa.client_email + ' is an Editor of the sheet, so check Data → Protect sheets and ranges' + (where ? ` for "${where}"` : '') + ' and remove the protection, or add that email to it';
       if (r.status === 404) msg += ' — sheet not found, check BROOKLAND_SHEET_ID';
       throw new Error(`Sheets ${r.status}: ${msg}`);
     }
