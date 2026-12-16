@@ -2257,7 +2257,7 @@ function rMeralco(){
   if (pe.dataset.p !== per) { pe.dataset.p = per; elGrid = {}; }
   const rate = $('el-rate')?.dataset.p === per ? $('el-rate').value : (P.rate || utilPeriods().filter(p => p.m < per).sort((a,b)=>b.m.localeCompare(a.m))[0]?.rate || '');
   const f = (id, label, v, type='text', w='') => `<div class="fld"${w ? ` style="min-width:${w}"` : ''}><label>${label}</label><input id="${id}" data-p="${per}" type="${type}" ${type==='number'?'step="any"':''} value="${esc(v ?? '')}"></div>`;
-  $('el-head').innerHTML = f('el-bp','Billing period', P.billing_period, 'text', '210px') + f('el-rp','Tenant meter reading', P.reading_period, 'text', '210px')
+  $('el-head').innerHTML = f('el-bp','Billing period', P.billing_period, 'text', '210px') + f('el-rp',"Tenant's meter reading", P.reading_period, 'text', '210px')
     + f('el-bd','Billing date', P.billing_date, 'date') + f('el-dd','Due date', P.due_date, 'date')
     + f('el-kwh',`${UTIL} actual ${UNIT()}`, P.meralco_kwh, 'number') + f('el-rate',`Rate per ${UNIT()}`, rate, 'number') + f('el-total',`${UTIL} total bill`, P.meralco_total, 'number')
     + f('el-common','201 Brookland Bldg. (common areas)', P.common_amount, 'number', '230px');
@@ -2280,18 +2280,19 @@ function rMeralco(){
       : c.b ? `<button class="btn sm" onclick="elPay('${c.b.id}')">Mark paid</button>` : '<span class="muted">save first</span>';
     return `<tr><td style="white-space:nowrap">${esc(mt.unit)}</td><td><a href="#" style="color:var(--ink);text-decoration:none" onclick="openForm('Meters','${mt.id}');return false"><b>${esc(meterName(mt))}</b></a>${meterLabel(mt) ? ` <span class="muted">${esc(meterLabel(mt))}</span>` : ''}${c.b && c.b.needs_reading === 'Yes' ? '<div style="color:var(--amber);font-size:12px;font-weight:700">⚠ Needs actual reading</div>' : ''}</td>
       <td class="num"><input class="grid-in" data-m="${mt.id}" data-k="curr" value="${esc(c.curr)}" inputmode="decimal"></td>
+      <td id="el-ph-${mt.id}" style="white-space:nowrap">${elGridPhCell(mt.id)}</td>
       <td class="num"><input class="grid-in" data-m="${mt.id}" data-k="prev" value="${esc(c.prev)}" inputmode="decimal" title="Filled from last month — change only if needed"></td>
       <td class="num" id="el-u-${mt.id}">${c.usage == null ? '' : c.usage.toLocaleString('en-PH',{minimumFractionDigits:1})}</td>
       <td class="num"><input class="grid-in" style="width:84px" data-m="${mt.id}" data-k="amount_override" value="${esc(c.ov ?? '')}" placeholder="—" title="Only if the amount is fixed. Leave blank to compute usage × rate."></td>
       <td class="num"><b id="el-a-${mt.id}">${c.amount ? peso(c.amount).slice(1) : ''}</b></td>
       <td style="white-space:nowrap">${st}</td></tr>`;
   };
-  $('el-wrap').innerHTML = `<div style="padding:10px 12px"><button class="btn ghost sm" onclick="openForm('Meters')">+ Add meter</button> <span class="muted">click a tenant name to edit or remove a meter</span></div><table class="bill-tbl"><tr><th>Unit</th><th>Tenant</th><th class="num">Current</th><th class="num">Previous</th><th class="num">Usage (${UNIT()})</th><th class="num" title="Only for fixed amounts">Fixed</th><th class="num">Amount due</th><th>Payment</th></tr>
+  $('el-wrap').innerHTML = `<div style="padding:10px 12px"><button class="btn ghost sm" onclick="openForm('Meters')">+ Add meter</button> <span class="muted">click a tenant name to edit or remove a meter</span></div><table class="bill-tbl"><tr><th>Unit</th><th>Tenant</th><th class="num">Current</th><th>Submeter photo</th><th class="num">Previous</th><th class="num">Usage (${UNIT()})</th><th class="num" title="Only for fixed amounts">Fixed</th><th class="num">Amount due</th><th>Payment</th></tr>
     ${tenantM.map(row).join('')}
-    <tr style="background:var(--green-l)"><td colspan="6"><b>Total collectible</b></td><td class="num"><b id="el-tot">—</b></td><td></td></tr>
-    ${bldgM.length ? `<tr><td colspan="8" class="muted" style="padding-top:14px"><b>Building (BVI)</b></td></tr>` + bldgM.map(row).join('') : ''}
-    <tr><td></td><td>201 Brookland Bldg. <span class="muted">common areas</span></td><td colspan="4"></td><td class="num" id="el-common-v">—</td><td></td></tr>
-    <tr style="background:#FFF8E1"><td colspan="6"><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td></td></tr></table>`;
+    <tr style="background:var(--green-l)"><td colspan="7"><b>Total collectible</b></td><td class="num"><b id="el-tot">—</b></td><td></td></tr>
+    ${bldgM.length ? `<tr><td colspan="9" class="muted" style="padding-top:14px"><b>Building (BVI)</b></td></tr>` + bldgM.map(row).join('') : ''}
+    <tr><td></td><td>201 Brookland Bldg. <span class="muted">common areas</span></td><td colspan="5"></td><td class="num" id="el-common-v">—</td><td></td></tr>
+    <tr style="background:#FFF8E1"><td colspan="7"><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td></td></tr></table>`;
   $('el-wrap').querySelectorAll('.grid-in').forEach(el => el.addEventListener('input', e => { (elGrid[e.target.dataset.m] ||= {})[e.target.dataset.k] = e.target.value.trim(); elUpdateAll(); }));
   $('el-common').addEventListener('input', elUpdateAll);
   elUpdateAll();
@@ -2334,6 +2335,20 @@ function elView(per, rate, tenantM, bldgM){
     <tr style="background:#FFF8E1"><td><b>BVI ${UTIL} total due</b></td><td class="num"><b id="el-bvi">—</b></td><td colspan="6"></td></tr>`}</table>`;
 }
 // ── Submeter photos (one or more per meter per month) ──
+// while entering readings: upload right away, saved together with the readings
+const elGridPh = mid => { const g = elGrid[mid]; if (g && g.photo_url != null) return String(g.photo_url).split(/\s+/).filter(Boolean); return elPhotos(elBill(mid, $('f-el-period').value)); };
+function elGridPhCell(mid){
+  const ph = elGridPh(mid);
+  return `${ph.map((u, i) => `<span style="position:relative;display:inline-block;margin-right:4px"><img class="thumb" src="${esc(u)}" alt="meter" onclick="openProof('${esc(u)}')"><a href="#" title="Remove" style="position:absolute;top:-6px;right:-6px;background:#fff;border:1px solid var(--line);border-radius:50%;width:16px;height:16px;line-height:14px;text-align:center;font-size:11px;text-decoration:none;color:var(--ink)" onclick="elGridPhDel('${mid}',${i});return false">×</a></span>`).join('')}<label class="attach" style="cursor:pointer">${ph.length ? '+' : '+ photo'}<input type="file" accept="image/*" multiple style="display:none" onchange="elGridPhAdd('${mid}',this)"></label>`;
+}
+async function elGridPhAdd(mid, inp){
+  const files = [...inp.files]; if (!files.length) return;
+  const cell = $('el-ph-' + mid), urls = elGridPh(mid); cell.innerHTML = '<span class="muted" style="font-size:12px">Uploading…</span>';
+  try { for (const f of files) urls.push(await uploadProof(f)); (elGrid[mid] ||= {}).photo_url = urls.join('\n'); }
+  catch(e){ toast(e.message); }
+  cell.innerHTML = elGridPhCell(mid);
+}
+function elGridPhDel(mid, i){ const urls = elGridPh(mid); urls.splice(i, 1); (elGrid[mid] ||= {}).photo_url = urls.join('\n'); $('el-ph-' + mid).innerHTML = elGridPhCell(mid); }
 const elPhotos = b => String((b && b.photo_url) || '').split(/\s+/).filter(Boolean);
 let elPh = null;
 function elPhotoForm(id){
@@ -2459,11 +2474,12 @@ async function saveElec(){
   const head = { ...(DB.ElecPeriods.find(p => p.id === perId(per)) || {}), id: perId(per), billing_period: $('el-bp').value.trim(), reading_period: $('el-rp').value.trim(), billing_date: $('el-bd').value, due_date: $('el-dd').value, meralco_kwh: $('el-kwh').value, rate, meralco_total: $('el-total').value, common_amount: $('el-common').value };
   const rows = activeMeters().map(mt => {
     const c = elCalc(mt, per, rate);
-    if (c.curr === '' && (c.ov === '' || c.ov == null) && !c.b) return null;
+    const ph = (elGrid[mt.id] || {}).photo_url;
+    if (c.curr === '' && (c.ov === '' || c.ov == null) && !c.b && !ph) return null;
     const read = c.b && c.b.needs_reading === 'Yes' && c.usage > 0 && String(c.curr) !== String(c.b.curr);
     const ov = read && String(c.ov) === String(c.b.amount_override) ? '' : (c.ov ?? '');   // a real reading replaces the temporary fixed amount
     const amount = ov !== '' ? num(ov) : c.usage != null ? r2(c.usage * num(rate)) : 0;
-    return { ...(c.b || {}), period: per, meter_id: mt.id, prev: c.prev, curr: c.curr, rate, amount_override: ov, amount, needs_reading: read ? '' : (c.b?.needs_reading || ''), status: c.b?.status || (mt.type === 'Building' ? '' : 'Unpaid') };
+    return { ...(c.b || {}), period: per, meter_id: mt.id, prev: c.prev, curr: c.curr, rate, amount_override: ov, amount, photo_url: ph ?? (c.b?.photo_url || ''), needs_reading: read ? '' : (c.b?.needs_reading || ''), status: c.b?.status || (mt.type === 'Building' ? '' : 'Unpaid') };
   }).filter(Boolean);
   btn.disabled = true; btn.textContent = 'Saving…';
   try { await save('ElecPeriods', head); await saveMany('ElecBills', rows); elGrid = {}; elEdit = false; toast(`Saved ${rows.length} meter reading(s) for ${fmtMonth(per)}`); rMeralco(); badges(); }
