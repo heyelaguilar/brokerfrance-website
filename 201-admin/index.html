@@ -434,7 +434,7 @@ details.more .more-in{display:grid;grid-template-columns:1fr;gap:12px;margin-top
 
     <section class="pane" id="p-overview">
       <div class="hdr"><div><h1>Overview</h1><p id="ov-sub">Receivables, collections and checks at a glance.</p></div>
-        <div class="tools"><input type="month" id="f-ov-month"><button class="btn ghost" onclick="reload()">Refresh</button></div></div>
+        <div class="tools"><input type="month" id="f-ov-month"><span class="muted" id="sync-note" style="font-size:12px;align-self:center"></span><button class="btn ghost" onclick="reload()">Refresh</button></div></div>
       <div class="kpis" id="kpis"></div>
       <div class="card target">
         <div class="row"><h3 id="t-title">Collected vs remaining</h3><div><b id="t-roll">—</b> <span class="muted">collected of</span> <b id="t-target">—</b></div></div>
@@ -698,8 +698,12 @@ async function call(payload){
   return data;
 }
 function merge(t, rows){ rows.forEach(r => { const i = DB[t].findIndex(x => x.id === r.id); if (i >= 0) DB[t][i] = r; else DB[t].push(r); }); }
-async function save(t, row){ const d = await call({action:'save', tab:t, row}); merge(t, [d.row]); return d.row; }
-async function saveMany(t, rows){ if (!rows.length) return []; const d = await call({action:'saveMany', tab:t, rows}); merge(t, d.rows); return d.rows; }
+// BASE = the rows as the sheet last gave them. A save sends only the columns that changed, so an edit typed in the sheet meanwhile is kept.
+let BASE = {};
+const baseSet = (t, rows) => { BASE[t] ||= {}; rows.forEach(r => { if (r.id) BASE[t][r.id] = { ...r }; }); };
+const onlyChanged = (t, rows) => { const o = {}; rows.forEach(r => { const b = r.id && (BASE[t] || {})[r.id]; if (b) o[r.id] = Object.keys(r).filter(k => k !== 'id' && k !== 'updated' && k[0] !== '_' && String(r[k] ?? '') !== String(b[k] ?? '')); }); return o; };
+async function save(t, row){ const d = await call({action:'save', tab:t, row, only: onlyChanged(t, [row])}); merge(t, [d.row]); baseSet(t, [d.row]); syncSoon(t); return d.row; }
+async function saveMany(t, rows){ if (!rows.length) return []; const d = await call({action:'saveMany', tab:t, rows, only: onlyChanged(t, rows)}); merge(t, d.rows); baseSet(t, d.rows); syncSoon(t); return d.rows; }
 async function remove(t, id){ await call({action:'remove', tab:t, id}); DB[t] = DB[t].filter(r => r.id !== id); }
 // One-time update (Nov 2026): payment arrangements per tenant. Matched by name; runs once, flagged in Settings.
 const PAYMENT_SETUP_2026_11 = [
@@ -1676,7 +1680,7 @@ async function seedPayables(){
 async function reload(){
   try {
     const d = await call({action:'load'});
-    DB = d.data; ['Meters','ElecBills','ElecPeriods','Payables','WasteLog','Charges','Disbursements','Funds','PAST DUE','PAST DUE DETAILS','MONTHLY INCOME','MONTHLY COLLECTION'].forEach(k => DB[k] ||= []); S = Object.fromEntries(DB.Settings.map(r => [r.id, r.value]));
+    DB = d.data; ['Meters','ElecBills','ElecPeriods','Payables','WasteLog','Charges','Disbursements','Funds','PAST DUE','PAST DUE DETAILS','MONTHLY INCOME','MONTHLY COLLECTION','SOA LINES','LIVE SUMMARY'].forEach(k => DB[k] ||= []); BASE = {}; Object.entries(DB).forEach(([t, rows]) => baseSet(t, rows)); S = Object.fromEntries(DB.Settings.map(r => [r.id, r.value]));
     await syncSummary();
     await fixSeoRent();
     await fixBedooCusa();
@@ -1745,9 +1749,11 @@ async function reload(){
     await seedPastDetails();
     await seedPastGeri();
     await v52Ar0001();
+    await soaLinesSeed();
     $('setup-banner').innerHTML = DEMO ? `<div class="banner"><b>Demo mode</b> — sample data only. Nothing is saved and no email is actually sent. Remove <code>?demo</code> from the URL for the live dashboard.</div>`
       : '';
     $('boot').style.display='none'; render();
+    loadedAt = Date.now(); syncSheet();
   } catch(e) {
     $('boot').style.display='none';
     $('setup-banner').innerHTML = `<div class="banner"><b>Can't load:</b> ${esc(e.message)}<br>${e.setup ? 'Setup: create a Google Sheet named <b>201 Brookland CRM</b>, share it as Editor with the site\'s Google service account, add its ID as <code>BROOKLAND_SHEET_ID</code> in Netlify → Environment variables, then redeploy. Tabs are created automatically.' : 'Check that the sheet is shared with the service account as Editor.'}</div>`;
@@ -3571,7 +3577,7 @@ function rBilling(){
     left = r2(left + pay(c.ewt, ['rent', 'cusa', 'open']));
     const rentLeft = bucket.rent, cusaLeft = bucket.cusa, openLeft = bucket.open;
     let pd = r2(openLeft + pastU), due = r2(openLeft + rentLeft + cusaLeft + u.pastTotal + u.curTotal + num(c.other_amt) + num(c.penalty) - left);
-    if (pdSheetOn()) { const kept = pdKeepsUtil(t), sp = r2(pdSheetTotal(t.id) + allU.filter(r => (r[4] || '') < cut && r[1] > 0 && kept(r[3])).reduce((x, r) => x + r[1], 0)); due = r2(due - pd + sp); pd = sp; }   // past due from the sheet
+    if (pdSheetOn()) { const kept = pdKeepsUtil(t, P), sp = r2(pdSheetTotal(t.id) + allU.filter(r => (r[4] || '') < cut && r[1] > 0 && kept(r[3])).reduce((x, r) => x + r[1], 0)); due = r2(due - pd + sp); pd = sp; }   // past due from the sheet
     let rentShow = rentLeft, cusaShow = cusaLeft, held = null;
     const pb = soaFollow(t) && DB.Bills.find(x => x.tenant_id === t.id && x.period === P);
     if (pb && penLate(t, pb.due_date)) { const R = soaRows(soaPenNow(t, pb)), pen = r2(R.rows.filter(r => /^PENALTY/i.test(r[0])).reduce((x, r) => x + r[1], 0)); mer = r2(R.rows.filter(r => r.notDue).reduce((x, r) => x + r[1], 0)); due = R.total; pd = r2(due - pen - mer); held = { pen, mer }; }
@@ -3579,7 +3585,7 @@ function rBilling(){
     { const b0 = { ...(DB.Bills.find(x => x.tenant_id === t.id && x.period === P) || { bill_date: $('r-bill-date').value, due_date: dayOf(P, 1) }), ...c, tenant_id: t.id, period: P };
       if (soaCarry(t, b0)) { const R = soaRows(b0), of = re => r2(R.rows.filter(r => re.test(r[0])).reduce((x, r) => x + r[1], 0)); pd = of(/^PAST DUE/i); rentShow = of(/^RENT/i); cusaShow = of(/^CUSA/i); due = R.total; } }   // same figures as the SOA
     let ss = null;
-    if (soaSet(t, P)) { const b0 = { ...(DB.Bills.find(x => x.tenant_id === t.id && x.period === P) || { bill_date: $('r-bill-date').value, due_date: dayOf(P, num(t.due_day) || 28) }), ...c, tenant_id: t.id, period: P }, R = soaRows(b0), of = re => r2(R.rows.filter(r => re.test(r[0])).reduce((x, r) => x + r[1], 0));
+    if (lineMode(t, P)) { const b0 = { ...(DB.Bills.find(x => x.tenant_id === t.id && x.period === P) || { bill_date: $('r-bill-date').value, due_date: dayOf(P, num(t.due_day) || 28) }), ...c, tenant_id: t.id, period: P }, R = soaRows(b0), of = re => r2(R.rows.filter(r => re.test(r[0])).reduce((x, r) => x + r[1], 0));
       ss = { mer: of(/^(MERALCO|LESS: PAID MERALCO)/i), rent: of(/^RENT/i), cusa: of(/^CUSA/i), water: of(/^PRIMEWATER/i), waste: of(/^WASTE/i) }; pd = of(/^PAST DUE/i); due = R.total; }   // same figures as the SOA
     tot += due;
     const pv = (full, rem) => !full ? '<span class="muted">—</span>' : rem > 0.004 ? peso(rem).slice(1) : '<span style="color:var(--green-d);font-weight:700">Paid</span>';
@@ -3744,7 +3750,7 @@ function soaRows(bill, noSheetPD){
     return { t, rows: [Object.assign([d, num(bill.amount)], { pay: { type: 'charge', id: bill.id }, od: !!bill.due_date && String(bill.due_date) < today() })], scope: d.replace(/\s*\(.*\)\s*$/, ''), total: num(bill.amount), soaNo: `SOA-${String(bill.bill_date).replace(/-/g, '').slice(0, 6)}-${String(bill.id).replace(/[^a-z0-9]/gi, '').slice(-5).toUpperCase()}` }; }
   // only what's still unpaid: payments received are applied to this month's rent/CUSA first, then to the past due
   const D = soaData(bill), { t, s, u } = D, mo = MON(bill.period), rm = rentMonths(t);
-  const led = [], carry = soaCarry(t, bill);   // [description, amount, scope, kind]
+  const led = [], carry = soaCarry(t, bill), lineOnly = !soaSet(t, bill.period) && !!lineCarryMonth(t, bill.period);   // tenants in SOA LINES: earlier payments are already counted on the earlier lines   // [description, amount, scope, kind]
   if (!carry && num(s.opening) > 0) {
     // itemise the past due by month: what was paid before goes to the oldest bills first
     const prior = billsOf(t.id).filter(x => x.id !== bill.id && x.period < bill.period && num(x.total) > 0);
@@ -3776,7 +3782,7 @@ function soaRows(bill, noSheetPD){
   if (carry) carry.rows.forEach(([d, v]) => led.push([d, v, 'PAST DUE', 'past']));
   const pastFirst = led.filter(r => r[3] === 'past');
   let left = carry ? apply(carry.credit, curFirst) : 0;
-  s.since.filter(p => (!bill._before || p.date < bill._before) && (!carry || String(p.date).slice(0, 7) >= bill.period)).forEach(p => { const pm = String(p.date).slice(0, 7), mine = pastFirst.filter(r => r.per === pm);   // a payment made in Nov settles the Nov bill first
+  s.since.filter(p => (!bill._before || p.date < bill._before) && (!carry && !lineOnly || String(p.date).slice(0, 7) >= bill.period)).forEach(p => { const pm = String(p.date).slice(0, 7), mine = pastFirst.filter(r => r.per === pm);   // a payment made in Nov settles the Nov bill first
     left = r2(left + apply(num(p.amount), pm >= bill.period ? [...curFirst, ...pastFirst] : [...mine, ...pastFirst.filter(r => r.per !== pm), ...curFirst])); });
   left = r2(left + apply(led.filter(r => r[1] < 0).reduce((x, r) => x - r[1], 0), curFirst));   // EWT credit goes to this month's rent
   const rows = [], scope = new Set();
@@ -3788,14 +3794,13 @@ function soaRows(bill, noSheetPD){
   u.cur.forEach(r => { rows.push(Object.assign([r[3], r[1]], { pay: r[5] })); scope.add(r[2] === 'Waste' ? 'WASTE HAULING' : r[2].toUpperCase()); });
   if (left > 0.004) rows.push(['LESS: ADVANCE PAYMENT / CREDIT', -left]);
   if (pdSheetOn() && !noSheetPD) {   // the sheet's PastDue rows replace the computed past due lines
-    const kept = pdKeepsUtil(t), keep = r => r.carry || ['elec', 'waste'].includes(r.pay?.type) && kept(r[0]);
+    const kept = pdKeepsUtil(t, bill.period), keep = r => r.carry || ['elec', 'waste'].includes(r.pay?.type) && kept(r[0]);
     for (let i = rows.length - 1; i >= 0; i--) if (/^PAST DUE/i.test(rows[i][0]) && !keep(rows[i])) rows.splice(i, 1);
     if (!rows.some(r => /^PAST DUE/i.test(r[0]))) scope.delete('PAST DUE');
     const sp = pdSheetRows(t.id).map(r => Object.assign([String(r.description || '').trim() ? `PAST DUE: ${String(r.description).trim()}` : 'PAST DUE', num(r.amount)], { pay: { type: 'pd', desc: String(r.description || '').trim() || 'PAST DUE' }, od: num(r.amount) > 0 }));
     if (sp.length) { rows.unshift(...sp); const rest = [...scope]; scope.clear(); ['PAST DUE', ...rest].forEach(x => scope.add(x)); }
   }
-  const dec = soaSet(t, bill.period);
-  if (dec) { rows.splice(0, rows.length, ...soaSetRows(t, dec, rows)); scope.clear(); rows.forEach(r => scope.add(/^PAST DUE/i.test(r[0]) ? 'PAST DUE' : /^(RENT|CUSA|WASTE HAULING|PRIMEWATER|MERALCO|PENALTY)/i.exec(r[0])?.[1].toUpperCase() || (/^LESS: PAID MERALCO/i.test(r[0]) ? 'MERALCO' : 'OTHER'))); }
+  if (lineMode(t, bill.period)) { const dec = soaSet(t, bill.period); rows.splice(0, rows.length, ...(dec ? soaSetRows(t, dec, rows) : soaCarryLines(t, bill.period, rows))); scope.clear(); rows.forEach(r => scope.add(/^PAST DUE/i.test(r[0]) ? 'PAST DUE' : /^(RENT|CUSA|WASTE HAULING|PRIMEWATER|MERALCO|PENALTY)/i.exec(r[0])?.[1].toUpperCase() || (/^LESS: PAID (MERALCO|PRIMEWATER)/i.exec(r[0])?.[1].toUpperCase() || 'OTHER'))); }
   const late = penLate(t, bill.due_date);
   rows.forEach(r => { if (late && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) && !(num(t.penalty_grace) && /^PAST DUE/i.test(String(r[0])))) r.od = true; else if (num(t.penalty_grace)) r.od = false; });   // with grace days: one penalty per SOA, on its own due date, so carried-over items are not charged twice
   const penRows = rows.filter(r => /^PENALTY\b/i.test(String(r[0]))); if (penRows.length) rows.push(...penRows.map(r => rows.splice(rows.indexOf(r), 1)[0]));   // penalty goes last
@@ -3813,51 +3818,166 @@ function soaRows(bill, noSheetPD){
   const sc = [...scope], scopeTxt = sc.length > 1 ? sc.slice(0, -1).join(', ') + ' & ' + sc[sc.length - 1] : sc.join('');
   return { ...D, rows, scope: scopeTxt, total };
 }
-// December 2026 SOAs as ELA stated them on Dec 17, 2026. Only these lines show for these tenants; older unpaid records stay in their own tabs.
-// [description, amount, kind]: 'rent' = rent/CUSA, 'waste' + month, 'pw' = Primewater. Items marked paid drop off; rent/CUSA payments dated Dec 17 or later are deducted.
-const SOA_DEC = [
-  [/beautiful life|lemongrass/i, [['past', 56000], ['CUSA (DEC 2026)', 4000, 'rent'], ['RENT (DEC 2026)', 28087.5, 'rent']]],
-  [/\bv52\b|vault 52/i, [['WASTE HAULING (NOV 2026)', 1000, 'waste', '2026-11']]],
-  [/toothlu|smile ?grove/i, [['PAST DUE: WASTE HAULING (OCT 2026)', 200, 'waste', '2026-10'], ['WASTE HAULING (NOV 2026)', 200, 'waste', '2026-11'], ['mer', 0, 'mer']]],
-  [/akmas/i, [['CUSA (NOV 2026)', 7500, 'rent'], ['WASTE HAULING (NOV 2026)', 500, 'waste', '2026-11']]],
-  [/seo vas/i, [['CUSA (DEC 2026)', 9600, 'rent'], ['pw', 500, 'pw', '2026-12']]],
-  [/relly/i, [['PAST DUE: RENT (AUG TO NOV 2026)', 20000, 'rent'], ['RENT (DEC 2026)', 5000, 'rent']]],
-  [/neuera/i, [[t => `PAST DUE: ${cusaLine(t, '2026-11')}`, 4800, 'rent'], [t => cusaLine(t, '2026-12'), 4800, 'rent'], ['mer', 0, 'mer']]],   // NeuEra (Jay R)
-];
-const soaSet = (t, period) => period === '2026-12' && t ? (SOA_DEC.find(([re]) => re.test([t.tenant_name, t.trade_name].join(' '))) || [])[1] || null : null;
-function soaSetRows(t, set, rows){
-  const out = [], pays = paysOf(t.id).filter(p => String(p.date).slice(0, 10) >= '2026-12-17').map(p => num(p.amount));
-  set.forEach(([d, a, kind, m]) => {
-    if (typeof d === 'function') d = d(t);
-    if (d === 'past') {   // the PAST DUE tab's row, so recording its payment works as before
-      const pd = rows.filter(r => r.pay?.type === 'pd'), desc = 'CUSA (OCT 2025 TO NOV 2026)';
-      if (pd.length) out.push(...pd); else if (!pdPaid(t.id).length) out.push(Object.assign(['PAST DUE: ' + desc, a], { pay: { type: 'pd', desc }, od: true }));
-    } else if (kind === 'waste') { if (!WH_PAY(m).some(p => p.tenant_id === t.id)) out.push(Object.assign([d, a], { pay: { type: 'waste', month: m }, od: /^PAST DUE/.test(d) })); }
-    else if (kind === 'mer') rows.filter(r => /^(PAST DUE: )?MERALCO\b|^LESS: PAID MERALCO/i.test(r[0])).forEach(r => {   // every unpaid Meralco; past due once its own due date has passed
-      const e = r.pay?.type === 'elec' && DB.ElecBills.find(x => x.id === r.pay.id), P = e && DB.ElecPeriods.find(x => x.id === e.period), late = !!(P && P.due_date && String(P.due_date).slice(0, 10) < today());
-      out.push(Object.assign([late && !/^PAST DUE/i.test(r[0]) ? 'PAST DUE: ' + r[0] : r[0], r[1]], { pay: r.pay, od: late })); });
-    else if (kind === 'pw') out.push(...rows.filter(r => r.pay?.type === 'elec' && (e => e && e.period === m && utilOf(byId('Meters', e.meter_id) || {}) === 'Primewater')(DB.ElecBills.find(x => x.id === r.pay.id))));
-    else out.push(Object.assign([d, a], { pay: { type: 'rent' }, full: a, od: /^PAST DUE/.test(d) }));
+// ── SOA LINES tab: the exact lines of a tenant's SOA for a month. Edit them in the sheet or with Edit → Save to sheet on the SOA.
+// Business name | Month (2026-12) | Description | Amount | Status (Unpaid / Paid / Removed) | As of
+// MERALCO or PRIMEWATER with a blank amount = every unpaid bill from that tab. Tenants without lines are computed as before.
+const monthKey = v => { const x = String(v ?? '').trim(); let m;
+  if ((m = /^(\d{4})-(\d{1,2})/.exec(x))) return m[1] + '-' + m[2].padStart(2, '0');
+  if ((m = /^(\d{1,2})\/(?:\d{1,2}\/)?(\d{4})$/.exec(x))) return m[2] + '-' + m[1].padStart(2, '0');
+  const i = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].findIndex(n => new RegExp('\\b' + n, 'i').test(x)), y = /\b(20\d{2})\b/.exec(x);
+  return i >= 0 && y ? y[1] + '-' + String(i + 1).padStart(2, '0') : ''; };
+const nameKey = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const lineTenant = n => { const k = nameKey(n); if (!k) return null; const names = t => [t.tenant_name, t.trade_name].map(nameKey).filter(Boolean);
+  return DB.Tenants.find(t => names(t).includes(k)) || (k.length >= 3 && (a => a.length === 1 ? a[0] : null)(DB.Tenants.filter(t => names(t).some(x => x.includes(k) || x.length > 3 && k.includes(x))))) || null; };
+const linesOf = t => t ? (DB['SOA LINES'] || []).filter(r => String(r.Description || '').trim() && !/^removed$/i.test(String(r.Status || '').trim()) && lineTenant(r['Business name'])?.id === t.id) : [];
+const soaSet = (t, period) => { const L = linesOf(t).filter(r => monthKey(r.Month) === period); return L.length ? L : null; };
+const lineCarryMonth = (t, period) => linesOf(t).map(r => monthKey(r.Month)).filter(m => m && m < period).sort().pop() || '';   // the latest earlier month with lines: what is unpaid there is past due now
+const lineMode = (t, period) => !!t && !!(soaSet(t, period) || lineCarryMonth(t, period));
+const linePaid = r => /^paid$/i.test(String(r.Status || '').trim());
+function soaSetRows(t, set, rows, before){
+  const out = [], bare = d => d.replace(/^PAST DUE:?\s*/i, '');
+  const first = set.map(r => String(r['As of'] || '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort()[0];
+  const elec = (u, m) => DB.ElecBills.filter(e => e.period === m && (mt => mt && mt.tenant_id === t.id && utilOf(mt) === u)(byId('Meters', e.meter_id)));
+  const auto = re => rows.filter(r => re.test(r[0])).forEach(r => {   // every unpaid bill; past due once its own due date has passed
+    const e = r.pay?.type === 'elec' && DB.ElecBills.find(x => x.id === r.pay.id), pw = e && utilOf(byId('Meters', e.meter_id) || {}) === 'Primewater', P = e && DB.ElecPeriods.find(x => x.id === (pw ? 'PW-' : '') + e.period), late = !!(P && P.due_date && String(P.due_date).slice(0, 10) < today());
+    out.push(Object.assign([late && !/^PAST DUE/i.test(r[0]) ? 'PAST DUE: ' + r[0] : r[0], r[1]], { pay: r.pay, od: late })); });
+  let paidRent = 0;
+  set.forEach(l => {
+    const d = String(l.Description).trim(), b = bare(d), blank = String(l.Amount ?? '').trim() === '', a = r2(num(l.Amount)), m = monthKey((/\(([^)]*)\)/.exec(b) || [])[1]), od = /^PAST DUE/i.test(d);
+    if (blank && /^MERALCO\b/i.test(b)) { if (!linePaid(l)) auto(/^(PAST DUE: )?MERALCO\b|^LESS: PAID MERALCO/i); return; }
+    if (blank && /^PRIMEWATER\b/i.test(b)) { if (!linePaid(l)) auto(/^(PAST DUE: )?PRIMEWATER\b|^LESS: PAID PRIMEWATER/i); return; }
+    const rent = /^(RENT|CUSA)\b/i.test(b);
+    if (linePaid(l)) { if (rent) paidRent = r2(paidRent + a); return; }
+    if (!a) return;
+    const push = (pay, x) => out.push(Object.assign([d, a], { pay: a > 0 ? { ...pay, line: l.id } : undefined, od, full: a }, x));
+    if (/^WASTE\b/i.test(b) && m) { if (!WH_PAY(m).some(p => p.tenant_id === t.id)) push({ type: 'waste', month: m }); return; }
+    if (/^(MERALCO|PRIMEWATER)\b/i.test(b) && m) { const E = elec(/^M/i.test(b) ? 'Meralco' : 'Primewater', m);
+      if (E.length && E.every(e => e.status === 'Paid')) return;
+      if (E.length === 1) return push({ type: 'elec', id: E[0].id }); }
+    if (rent || /^PENALTY\b/i.test(b)) return push({ type: 'rent' });
+    if (a < 0 || !pdPaidDesc(t.id, d)) push({ type: 'pd', desc: d });
   });
-  const L = out.filter(r => r.pay?.type === 'rent'), take = (r, v) => { const x = Math.min(v, r[1]); r[1] = r2(r[1] - x); return r2(v - x); };
-  pays.forEach(v => { const hit = L.find(r => Math.abs(r[1] - v) < 0.01); if (hit) return take(hit, v); L.forEach(r => { v = take(r, v); }); });
+  // rent & CUSA payments recorded since these lines were written, less the lines already marked Paid
+  const L = out.filter(r => r.pay?.type === 'rent' && !/^PENALTY/i.test(r[0])), pays = first ? paysOf(t.id).filter(p => String(p.date).slice(0, 10) >= first && (!before || String(p.date).slice(0, 7) < before)).map(p => num(p.amount)) : [];
+  let left = Math.max(0, r2(pays.reduce((x, v) => x + v, 0) - paidRent));
+  const take = (r, v) => { const x = Math.min(v, r[1], left); r[1] = r2(r[1] - x); left = r2(left - x); };
+  pays.forEach(v => { const hit = left >= v - 0.004 && L.find(r => Math.abs(r[1] - v) < 0.01); if (hit) take(hit, v); });
+  L.forEach(r => take(r, left));
   L.forEach(r => { if (r[1] > 0.004 && r[1] < r.full) r[0] += ' BALANCE'; });
-  return [...out.filter(r => r[1] > 0.004 || /^LESS/i.test(r[0])), ...rows.filter(r => /^PENALTY\b/i.test(String(r[0])))];
+  const typedPen = set.some(l => /^PENALTY\b/i.test(String(l.Description).trim()));
+  return [...out.filter(r => r[1] > 0.004 || r[1] < 0), ...(typedPen ? [] : rows.filter(r => /^PENALTY\b/i.test(String(r[0]))))];
 }
+// rent & CUSA of the months between the last month with lines and this one, less the rent & CUSA payments made in each of those months
+function midMonths(t, lm, period){
+  const out = [];
+  for (let k = nextMonthOf(lm); k < period; k = nextMonthOf(k)) {
+    const c = computeBill(t, k, {}); let paid = r2(paysOf(t.id).filter(p => String(p.date).slice(0, 7) === k).reduce((x, p) => x + num(p.amount), 0));
+    [[`RENT (${MON(k)})`, r2(c.rent + c.rent_vat - c.ewt)], [cusaLine(t, k), c.cusa]].forEach(([d, a]) => { const x = Math.min(paid, a); paid = r2(paid - x); const rem = r2(a - x); if (rem > 0.004) out.push(Object.assign([d, rem], { pay: { type: 'rent' }, od: true })); });
+  }
+  return out;
+}
+// the month after: unpaid lines come over as past due, and that month's own charges are computed as usual
+function soaCarryLines(t, period, rows){
+  const lm = lineCarryMonth(t, period), old = [...soaSetRows(t, soaSet(t, lm), [], period), ...midMonths(t, lm, period)].filter(r => r.pay && !/^PENALTY/i.test(r[0])).map(r => { const d = String(r[0]).replace(/ BALANCE$/, '');
+    return Object.assign([/^PAST DUE/i.test(r[0]) ? r[0] : 'PAST DUE: ' + r[0], r[1]], { pay: r.pay.type === 'rent' ? { type: 'pd', desc: d, line: r.pay.line } : r.pay, od: true }); }).filter(r => r.pay.type !== 'pd' || !pdPaidDesc(t.id, r.pay.desc));
+  const seen = new Set(old.map(r => r.pay.id).filter(Boolean));
+  rows.forEach(r => { const e = r.pay?.type === 'elec' && DB.ElecBills.find(x => x.id === r.pay.id), P = e && DB.ElecPeriods.find(x => x.id === (utilOf(byId('Meters', e.meter_id) || {}) === 'Primewater' ? 'PW-' : '') + e.period); if (P && P.due_date && String(P.due_date).slice(0, 10) < today() && !/^PAST DUE/i.test(r[0])) { r[0] = 'PAST DUE: ' + r[0]; r.od = true; } });
+  return [...old, ...rows.filter(r => { const ty = r.pay?.type;
+    if (ty === 'waste') return r.pay.month > lm;
+    if (ty === 'elec') { const e = DB.ElecBills.find(x => x.id === r.pay.id); return !seen.has(r.pay.id) && !(e && e.period <= lm && utilOf(byId('Meters', e.meter_id) || {}) === 'Primewater'); }
+    return !/^PAST DUE/i.test(r[0]); })];
+}
+// First fill of the SOA LINES tab: the December SOAs ELA gave on Dec 17, 2026, plus Lemongrass, Relly and Geri in the PAST DUE tabs
+async function soaLinesSeed(){
+  if (DEMO || S.mig_soa_lines) return;
+  const T = [
+    [/beautiful life|lemongrass/i, t => { const r = pdTab().find(x => pdMatch(x, t)), typed = r && /nov/i.test(String(r.remarks || '')) && num(r.due); return [['PAST DUE: CUSA (OCT 2025 TO NOV 2026)', typed || 56000, pdPaid(t.id).length ? 'Paid' : ''], ['CUSA (DEC 2026)', 4000], ['RENT (DEC 2026)', 28087.5]]; }],
+    [/\bv52\b|vault 52/i, () => [['WASTE HAULING (NOV 2026)', 1000]]],
+    [/toothlu|smile ?grove/i, () => [['PAST DUE: WASTE HAULING (OCT 2026)', 200], ['WASTE HAULING (NOV 2026)', 200], ['MERALCO', '']]],
+    [/akmas/i, () => [['CUSA (NOV 2026)', 7500], ['WASTE HAULING (NOV 2026)', 500]]],
+    [/seo vas/i, () => [['CUSA (DEC 2026)', 9600], ['PRIMEWATER (DEC 2026)', 500]]],
+    [/relly/i, () => [['PAST DUE: RENT (AUG TO NOV 2026)', 20000], ['RENT (DEC 2026)', 5000]]],
+    [/neuera/i, t => [[`PAST DUE: ${cusaLine(t, '2026-11')}`, 4800], [cusaLine(t, '2026-12'), 4800], ['MERALCO', '']]],
+  ];
+  const rows = T.flatMap(([re, f]) => { const t = DB.Tenants.find(x => re.test([x.tenant_name, x.trade_name].join(' '))); if (!t || soaSet(t, '2026-12')) return [];
+    return f(t).map(([d, a, st], i) => ({ id: `SL-2026-12-${t.id}-${i + 1}`, 'Business name': t.tenant_name || t.trade_name, Month: '2026-12', Description: d, Amount: a, Status: st || 'Unpaid', 'As of': '2026-12-17' })); });
+  try {
+    await saveMany('SOA LINES', rows);
+    const G = (DB['PAST DUE DETAILS'] || []).filter(r => isGeri(r['Business name']));
+    if (!G.some(r => String(r.Status || '').trim())) {
+      const name = (G[0] || {})['Business name'] || 'Squeeze Spot (Geri)', due = new Set(GERI_DUE.map(r => r[0]));
+      await saveMany('PAST DUE DETAILS', [...G.filter(r => r.id).map(r => ({ ...r, Status: 'Old' })), ...GERI_STATEMENT.map(([d, a], i) => ({ id: 'PD-GERI-' + (i + 1), 'Business name': name, Description: d, Amount: a, 'Billing date': '', 'Due date': i ? '' : 'PAY IMMEDIATELY', Scope: i ? '' : 'RENT, CUSA, WASTE, WATER & MERALCO (JUN TO OCT 2026)', Status: a < 0 ? 'Payment' : due.has(d) ? 'Unpaid' : 'Paid' }))]);
+    }
+    await save('Settings', { id: 'mig_soa_lines', value: new Date().toISOString() }); S.mig_soa_lines = '1';
+  } catch(e){   // still show the right SOAs; it tries again on the next load
+    merge('SOA LINES', rows); console.error('SOA lines not saved', e); toast('Not saved to the sheet yet: ' + e.message); }
+}
+// ── Keeps the sheet in step with the page: paid lines, the PAST DUE tab (tenants in SOA LINES, and Geri) and the LIVE SUMMARY tab.
+let syncing = false, syncT = null, loadedAt = 0;
+const SYNC_TABS = new Set(['Payments','ElecBills','ElecPeriods','WasteLog','Bills','Tenants','PDCs','SOA LINES','PAST DUE','PAST DUE DETAILS']);
+function syncSoon(t){ if (DEMO || syncing || !loadedAt || !SYNC_TABS.has(t)) return; clearTimeout(syncT); syncT = setTimeout(syncSheet, 2500); }
+const syncNote = (m, bad) => { const e = $('sync-note'); if (e) { e.textContent = m; e.style.color = bad ? 'var(--red)' : ''; } };
+function soaNow(t, m){   // the tenant's SOA rows for month m, as the page shows them today
+  const b = DB.Bills.find(x => x.tenant_id === t.id && x.period === m);
+  if (b && soaFollow(t)) return soaRows(soaPenNow(t, b)).rows;
+  const c = computeBill(t, m, {}), pen = num(b?.penalty);
+  return soaRows({ id: '', ...(b || {}), ...c, penalty: pen, total: r2(c.total + pen), tenant_id: t.id, period: m, bill_date: b?.bill_date || today(), due_date: b?.due_date || dayOf(m, num(t.due_day) || 28) }).rows;
+}
+function liveSummary(m){
+  const of = (R, re) => r2(R.filter(r => re.test(r[0])).reduce((x, r) => x + r[1], 0)), od = pdOverview(m);
+  const rows = soaList().map(t => { const R = soaNow(t, m), b = DB.Bills.find(x => x.tenant_id === t.id && x.period === m), o = od.find(r => r.t && r.t.id === t.id), tot = r2(R.reduce((x, r) => x + r[1], 0));
+    const v = { 'Past due': of(R, /^PAST DUE/i), Rent: of(R, /^RENT/i), CUSA: of(R, /^CUSA/i), Meralco: of(R, /^(MERALCO|LESS: PAID MERALCO)/i), Primewater: of(R, /^(PRIMEWATER|LESS: PAID PRIMEWATER)/i), Waste: of(R, /^WASTE/i), Penalty: of(R, /^PENALTY/i) };
+    return { id: 'LS-' + t.id, 'Business name': t.tenant_name || t.trade_name, 'SOA month': m, ...v, Other: r2(tot - Object.values(v).reduce((x, y) => x + y, 0)), 'Total due': tot, 'Overview past due': o ? o.pd : 0, 'SOA due date': b && soaDues()[b.id] || '' }; });
+  od.filter(r => !r.t).forEach(r => rows.push({ id: 'LS-PAST-' + nameKey(r.name), 'Business name': r.name, 'SOA month': m, 'Past due': r.pd, Rent: 0, CUSA: 0, Meralco: 0, Primewater: 0, Waste: 0, Penalty: 0, Other: 0, 'Total due': r.pd, 'Overview past due': r.pd, 'SOA due date': soaDues()['PAST:' + r.name] || '' }));
+  const on = new Set(rows.map(r => r.id));   // someone no longer on the list reads zero instead of an old amount
+  DB['LIVE SUMMARY'].filter(r => r.id && !on.has(r.id)).forEach(r => rows.push({ ...r, 'SOA month': m, ...Object.fromEntries(['Past due','Rent','CUSA','Meralco','Primewater','Waste','Penalty','Other','Total due','Overview past due'].map(k => [k, 0])) }));
+  return rows;
+}
+async function syncSheet(){
+  if (DEMO || syncing) return; syncing = true; clearTimeout(syncT);
+  try {
+    const m = thisMonth(), same = (a, b) => Math.abs(num(a) - num(b)) < 0.005;
+    // 1. a line whose waste or utility bill is now paid in its own tab
+    const done = DB['SOA LINES'].filter(l => !linePaid(l) && !/^removed$/i.test(String(l.Status || '')) && num(l.Amount) > 0).filter(l => { const t = lineTenant(l['Business name']), b = String(l.Description).replace(/^PAST DUE:?\s*/i, ''), mm = monthKey((/\(([^)]*)\)/.exec(b) || [])[1]); if (!t || !mm) return false;
+      if (/^WASTE\b/i.test(b)) return WH_PAY(mm).some(p => p.tenant_id === t.id);
+      const u = /^MERALCO\b/i.test(b) ? 'Meralco' : /^PRIMEWATER\b/i.test(b) ? 'Primewater' : ''; if (!u) return false;
+      const E = DB.ElecBills.filter(e => e.period === mm && (mt => mt && mt.tenant_id === t.id && utilOf(mt) === u)(byId('Meters', e.meter_id))); return E.length > 0 && E.every(e => e.status === 'Paid'); });
+    if (done.length) await saveMany('SOA LINES', done.map(l => ({ ...l, Status: 'Paid' })));
+    // 2. PAST DUE tab
+    const K = (r, n, dflt) => Object.keys(r).filter(k => k.trim().toLowerCase() === n).pop() || dflt, od = pdOverview(m), up = [];
+    const put = (row, due, rem, name) => { if (!row) { if (due) up.push({ 'Business name': name, Due: due, REMARKS: rem }); return; } if (!row.id) return; const kd = K(row, 'due', 'Due'), kr = K(row, 'remarks', 'REMARKS'); if (!same(row[kd], due) || String(row[kr] || '') !== rem) up.push({ ...row, [kd]: due, [kr]: rem }); };
+    activeTenants().filter(t => lineMode(t, m)).forEach(t => { const o = od.find(r => r.t && r.t.id === t.id), name = t.tenant_name || t.trade_name;
+      put(DB['PAST DUE'].find(r => pdMatch(pdNorm(r), t)), o ? o.pd : 0, (o && o.lines || []).map(l => l[0]).join('; ') + (o ? ' ' : '') + '[edit in SOA LINES]', name); });
+    { const g = od.find(r => !r.t && isGeri(r.name)), row = DB['PAST DUE'].find(r => isGeri(Object.values(pdNorm(r))[0])); if (g || row) put(row, g ? g.pd : 0, (g && g.lines || []).map(l => l[0]).join('; ') + (g ? ' ' : '') + '[edit in PAST DUE DETAILS]', g ? g.name : ''); }
+    if (up.length) await saveMany('PAST DUE', up);
+    // 3. LIVE SUMMARY: the same figures as the page, refreshed only when something changed
+    const ls = liveSummary(m).filter(r => { const o = DB['LIVE SUMMARY'].find(x => x.id === r.id); return !o || Object.keys(r).some(k => /^(id|updated|As of)$/.test(k) ? false : typeof r[k] === 'number' ? !same(o[k], r[k]) || String(o[k] ?? '') === '' : String(o[k] ?? '') !== String(r[k] ?? '')); });
+    if (ls.length) await saveMany('LIVE SUMMARY', ls.map(r => ({ ...r, 'As of': new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') })));
+    const lost = [...new Set(DB['SOA LINES'].filter(l => !/^removed$/i.test(String(l.Status || '')) && (!lineTenant(l['Business name']) || !monthKey(l.Month))).map(l => l['Business name']))];
+    const now = new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Manila' });
+    syncNote(lost.length ? `SOA LINES: check the name or month of ${lost.join(', ')}` : `Synced with Google Sheet ${now}`, lost.length > 0);
+    if ((done.length || up.length) && !$('ovl').classList.contains('on')) render();
+  } catch(e){ console.error('sheet sync', e); syncNote('Sheet sync failed: ' + e.message, true); }
+  finally { syncing = false; }
+}
+// back on this page after editing the sheet: load the new figures (not while a window is open or something is being typed)
+document.addEventListener('visibilitychange', () => { if (document.hidden || DEMO || !loadedAt || syncing || Date.now() - loadedAt < 15000) return;
+  if ($('ovl').classList.contains('on') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return; reload(); });
 // Past due exactly as the tenant's SOA for batch month m shows it (rent, CUSA, other, Meralco, Primewater, waste)
 // Past due comes from the PastDue tab of the sheet once it has rows (edit there; Paid rows drop off the SOA)
 // Your PAST DUE tab (Business name | Due | REMARKS): one line per tenant, blank Due = no past due
-// Lemongrass House / Beautiful Life: CUSA Oct 2025 to Nov 2026 = 14 × ₱4,000 = ₱56,000 (ELA, Dec 17, 2026). The tab still had the total up to October;
-// once the tab's REMARKS mention November, whatever is typed in the tab wins.
-const pdFix = r => /beautiful life|lemongrass/i.test(String(r.business_name || r.tenant || '')) && !/nov/i.test(String(r.remarks || '') + String(r.description || '')) && num(r.due ?? r.amount) >= 52000 && num(r.due ?? r.amount) <= 60000 ? { ...r, due: 56000, ...('amount' in r ? { amount: 56000 } : {}), remarks: 'CUSA (OCT 2025 TO NOV 2026)', description: '' } : r;
-const pdTab = () => (DB['PAST DUE'] || []).map(r => pdFix(pdNorm(r))).filter(r => { const n = String(r.business_name || r.tenant || '').trim(); return n && !/^total$/i.test(n); });
+const pdTab = () => (DB['PAST DUE'] || []).map(r => pdNorm(r)).filter(r => { const n = String(r.business_name || r.tenant || '').trim(); return n && !/^total$/i.test(n); });
 const pdSheetOn = () => pdTab().length > 0;
 // Geri Santos (moved out): balance per ELA's statement of Dec 16, 2026 = ₱11,024.63. This replaces the older ₱23,084.39 typed in the PAST DUE tabs.
 const isGeri = n => /\bgeri\b/i.test(String(n || ''));
 const GERI_DUE = [['AUG 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 8598.03], ['OCT 2026 (MERALCO)', 2426.60]];   // what is still unpaid
+// the full statement as kept in PAST DUE DETAILS (Status: Unpaid / Paid / Payment); the figures below are only the first fill
+const geriSheet = () => (DB['PAST DUE DETAILS'] || []).map(pdNorm).filter(r => isGeri(r.business_name) && /^(unpaid|paid|payment)$/i.test(String(r.status || '').trim()));
+const geriRows = () => { const G = geriSheet(); return G.length ? G.map(r => [String(r.description).trim(), num(r.amount)]) : GERI_STATEMENT; };
+const geriDue = () => { const G = geriSheet(); return G.length ? G.filter(r => /^unpaid$/i.test(String(r.status).trim())).map(r => [String(r.description).trim(), num(r.amount)]) : GERI_DUE; };
 const GERI_STATEMENT = [['PAST DUE (BEFORE JUN 2026)', 24000], ['JUN 2026 (RENT, CUSA, WASTE)', 6000], ['JUL 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 12359.76], GERI_DUE[0], ['SEP 2026 (MERALCO)', 2564.65], GERI_DUE[1],
   ['PAYMENT MADE (AUG 10, 2026)', -25000], ['PAYMENT MADE (AUG 13, 2026)', -6000], ['PAYMENT MADE (SEP 24, 2026)', -2564.65], ['PAYMENT MADE (OCT 1, 2026)', -11359.76]];
-const geriPaid = id => pdPaid(id).filter(p => GERI_DUE.some(r => String(p.applies_to).slice(3).trim().toLowerCase() === r[0].toLowerCase()));
+const geriPaid = id => pdPaid(id).filter(p => geriRows().some(r => r[1] > 0 && String(p.applies_to).slice(3).trim().toLowerCase() === r[0].toLowerCase()));
 // What each tenant's SOA shows as past due, as of today: once the tenant's own due day has passed, everything unpaid on that month's SOA;
 // before that, only the older balances. Utility bills count from their own due date. Penalties included.
 function soaOverdue(t, m){
@@ -3905,7 +4025,8 @@ const pdSheetRows = tid => { const t = tn(tid) || { id: tid }; return pdTab().ma
 const pdSheetTotal = tid => r2(pdSheetRows(tid).reduce((x, r) => x + num(r.amount), 0));
 // Squeeze Spot: unpaid utilities from older months (e.g. Oct waste ₱1,000) stay as past due next to the sheet's PAST DUE tab,
 // unless the sheet's remarks already list that utility. Used by the SOA and by the SOA table.
-function pdKeepsUtil(t){
+function pdKeepsUtil(t, period){
+  if (lineMode(t, period)) return () => true;   // tenants in SOA LINES: their past due does not come from this tab
   if (!soaFollow(t)) return () => false;
   const typed = pdSheetRows(t.id).map(r => String(r.description || '')).join(' ').toUpperCase();
   return d => !typed.includes((/WASTE|PRIMEWATER|MERALCO/i.exec(d) || ['?'])[0].toUpperCase());
@@ -3960,11 +4081,11 @@ function soaHTML(bill, width = 604){
   </table></div>`;
 }
 // SOA for anyone listed in PAST DUE DETAILS (e.g. moved-out Dopeboy, ZSThree): Business name | Description | Amount | Billing date | Due date | Scope
-const pdDetails = name => (DB['PAST DUE DETAILS'] || []).map(pdNorm).filter(r => String(r.business_name || '').trim().toLowerCase() === String(name).trim().toLowerCase() && String(r.description || '').trim());
+const pdDetails = name => (DB['PAST DUE DETAILS'] || []).map(pdNorm).filter(r => String(r.business_name || '').trim().toLowerCase() === String(name).trim().toLowerCase() && String(r.description || '').trim() && !/^old$/i.test(String(r.status || '').trim()));
 function pastBill(id){
   if (!String(id).startsWith('PAST:')) return null;
   const name = String(id).slice(5);
-  if (isGeri(name)) return { kind: 'past', id, tenant_id: id, name, bill_date: today(), due_date: 'PAY IMMEDIATELY', period: today().slice(0, 7), scope: 'RENT, CUSA, WASTE, WATER & MERALCO (JUN TO OCT 2026)', lines: GERI_DUE.filter(r => !pdPaidDesc(id, r[0])) };
+  if (isGeri(name)) return { kind: 'past', id, tenant_id: id, name, bill_date: today(), due_date: 'PAY IMMEDIATELY', period: today().slice(0, 7), scope: 'RENT, CUSA, WASTE, WATER & MERALCO (JUN TO OCT 2026)', lines: geriDue().filter(r => !pdPaidDesc(id, r[0])) };
   const L = pdDetails(name); if (!L.length) return null;
   const first = k => (L.find(r => String(r[k] || '').trim()) || {})[k] || '';
   const bd = String(first('billing_date')).trim(), dd = String(first('due_date')).trim();
@@ -4023,32 +4144,33 @@ function soaMerge(rows){
   });
   return out;
 }
-function soaView(b){
+function soaView(b, split){
   const R = soaRows(b), e = soaEdits[b.id];
   if (b.kind === 'past' && isGeri(b.name)) {   // full statement: charges per month, then every payment (Record payment lists only what is unpaid)
-    R.rows = [...GERI_STATEMENT, ...geriPaid(b.id).map(p => [`PAYMENT MADE (${fmtDate(p.date).toUpperCase()})`, -num(p.amount)])].map(r => [...r]);
+    R.rows = [...geriRows(), ...geriPaid(b.id).map(p => [`PAYMENT MADE (${fmtDate(p.date).toUpperCase()})`, -num(p.amount)])].map(r => [...r]);
     R.t = { ...R.t, tenant_name: 'GERI SANTOS' }; R.total = r2(R.rows.reduce((x, r) => x + r[1], 0));
   }
   // sheet remark "2800 BALANCE; RENT + CUSA (NOV 2026)": shown as two lines (paying still clears the one row in the sheet)
   if (!b.kind && soaFollow(R.t)) R.rows = R.rows.flatMap(r => { const m = r.pay?.type === 'pd' && /^PAST DUE:\s*([\d,]+(?:\.\d+)?)\s*BALANCE\s*[;,+]\s*(.+)$/i.exec(r[0]), v = m ? num(m[1].replace(/,/g, '')) : 0;
     return v > 0 && v < r[1] ? [['PAST DUE: UNPAID BALANCE', v], ['PAST DUE: ' + m[2].replace(/\s*\+\s*/g, ' & '), r2(r[1] - v)]].map(([d, a]) => Object.assign([d, a], { pay: r.pay, od: r.od })) : [r]; });
   if (!b.kind && /andrei/i.test([R.t?.tenant_name, R.t?.trade_name].join(' '))) R.rows = soaMerge(R.rows);
-  if (!b.kind && b.period === '2026-12' && /beautiful life|lemongrass/i.test([R.t?.tenant_name, R.t?.trade_name].join(' '))) {   // ₱56,000 + December ₱4,000 on one line (Record payment lists them separately)
-    const p = R.rows.find(r => r.pay?.type === 'pd' && r[1] === 56000), c = R.rows.find(r => r[0] === 'CUSA (DEC 2026)');
-    if (p && c) { R.rows = R.rows.filter(r => r !== c).map(r => r === p ? Object.assign(['CUSA (OCT 2025 TO DEC 2026)', r2(p[1] + c[1])], { pay: p.pay, od: p.od }) : r); R.scope = String(R.scope).replace(/^PAST DUE, /, ''); }
+  if (!b.kind && !split && /beautiful life|lemongrass/i.test([R.t?.tenant_name, R.t?.trade_name].join(' '))) {   // CUSA past due + this month's CUSA on one line (Record payment and Edit list them separately)
+    const re = /^PAST DUE: CUSA \((\w{3} \d{4}) TO \w{3} \d{4}\)$/i, p = R.rows.find(r => re.test(r[0])), c = R.rows.find(r => r[0] === `CUSA (${MON(b.period)})`);
+    if (p && c) { R.rows = R.rows.filter(r => r !== c).map(r => r === p ? Object.assign([`CUSA (${re.exec(p[0])[1].toUpperCase()} TO ${MON(b.period)})`, r2(p[1] + c[1])], { pay: p.pay, od: p.od }) : r); if (!R.rows.some(r => /^PAST DUE/i.test(r[0]))) R.scope = String(R.scope).replace(/^PAST DUE(, | & )/, ''); }
   }
   if (!e) return R;
   const rows = e.rows.filter(r => String(r[0]).trim() || num(r[1])).map(r => Object.assign([String(r[0]).trim(), r2(num(r[1]))], { od: !!r[2] }));
   return { ...R, t: { ...R.t, tenant_name: e.client || R.t.tenant_name }, scope: e.scope ?? R.scope, rows, total: r2(rows.reduce((x, r) => x + r[1], 0)) };
 }
-let soaEd = null;
+let soaEd = null, soaEdOrig = [];
 function soaEditForm(id){
-  const b = billish(id), R = soaView(soaEffBill(b)), eb = soaEffBill(b);
-  soaEd = { id, client: R.t.tenant_name || R.t.trade_name || '', scope: R.scope || '', bill_date: eb.bill_date, due_date: eb.due_typed || eb.due_date, rows: R.rows.map(r => [r[0], r[1], r.od && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) ? 1 : 0]) };
+  const b = billish(id), R = soaView(soaEffBill(b), true), eb = soaEffBill(b);
+  soaEd = { id, client: R.t.tenant_name || R.t.trade_name || '', scope: R.scope || '', bill_date: eb.bill_date, due_date: eb.due_typed || eb.due_date, rows: R.rows.map(r => [r[0], r[1], r.od && r[1] > 0 && !/^PENALTY\b/i.test(String(r[0])) ? 1 : 0, r.pay, r[0], r[1], r.full]) };
+  soaEdOrig = R.rows;
   $('modal').classList.add('wide'); $('m-body').className = 'body one';
   $('m-title').textContent = 'Edit SOA · ' + soaEd.client;
   soaEdRender();
-  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="delete soaEdits['${id}'];soaEditForm('${id}')">Reset to original</button></div><button class="btn ghost" onclick="openSOA('${id}')">Cancel</button><button class="btn" onclick="soaEditDone()">Done</button>`;
+  $('m-foot').innerHTML = `<div class="left"><button class="btn ghost" onclick="delete soaEdits['${id}'];soaEditForm('${id}')">Reset to original</button></div><button class="btn ghost" onclick="openSOA('${id}')">Cancel</button>${b.kind || soaFollow(tn(b.tenant_id)) ? `<button class="btn" onclick="soaEditDone()">Done</button>` : `<button class="btn ghost" title="Only for this PDF or image. Not saved." onclick="soaEditDone()">Use once</button><button class="btn" id="se-save" title="Writes these lines to the SOA LINES tab" onclick="soaEditSave()">Save to sheet</button>`}`;
   $('ovl').classList.add('on');
 }
 function soaEdRender(){
@@ -4086,6 +4208,28 @@ function soaEditDone(){
   e.rows = e.rows.filter(r => String(r[0]).trim() || num(r[1]));
   if (!e.rows.length) return toast('Add at least one line');
   soaEdits[id] = e; soaEd = null; openSOA(id);
+}
+// Save to sheet: these lines become the tenant's SOA for the month, in the SOA LINES tab. Lines taken out are marked Removed, not deleted.
+async function soaEditSave(){
+  const { id, rows } = soaEd, b = byId('Bills', id), t = tn(b.tenant_id), btn = $('se-save'), R = rows.filter(r => String(r[0]).trim() && num(r[1]));
+  if (!R.length) return toast('Add at least one line');
+  const old = soaSet(t, b.period) || [], used = new Set(), out = [], name = t.tenant_name || t.trade_name, asOf = !old.length && paysOf(t.id).some(p => String(p.date).slice(0, 10) === today()) ? addDays(today(), 1) : today();   // today's payments are already deducted in what is being saved
+  const line = (d, a, keep) => { const o = keep && old.find(x => x.id === keep && !used.has(x.id)); if (o) used.add(o.id); out.push({ ...(o || { 'Business name': name, Month: b.period, Status: 'Unpaid', 'As of': asOf }), Description: d, Amount: a }); };
+  const auto = u => { const o = old.find(x => new RegExp('^(PAST DUE:?\\s*)?' + u + '\\b', 'i').test(String(x.Description).trim()) && String(x.Amount ?? '').trim() === ''); line(o ? o.Description : u, '', o && o.id); };
+  const same = r => r[4] === r[0] && Math.abs(num(r[5]) - num(r[1])) < 0.005;
+  for (const u of ['MERALCO', 'PRIMEWATER']) {   // untouched utility lines keep following their own tab
+    const re = new RegExp('^(PAST DUE: |LESS: PAID )?' + u + '\\b', 'i'), U = R.filter(r => re.test(String(r[0])) && !(r[3] && r[3].line));
+    const all = soaEdOrig.filter(r => re.test(String(r[0])) && !(r.pay && r.pay.line)).length;
+    if (U.length && U.length === all && U.every(same)) { auto(u); U.forEach(r => r.done = true); }
+  }
+  R.filter(r => !r.done).forEach(r => { const a = r2(num(r[1])), o = r[3] && r[3].line && old.find(x => x.id === r[3].line);
+    if (o && same(r)) return line(o.Description, o.Amount, o.id);   // a part-paid line keeps its full amount
+    line(String(r[0]).trim().replace(/ BALANCE$/, ''), a, r[3] && r[3].line); if (o && num(r[6]) > num(r[5])) out[out.length - 1].Amount = r2(a + num(r[6]) - num(r[5])); });   // what was already paid on it stays deducted
+  old.filter(x => !used.has(x.id) && !linePaid(x)).forEach(x => out.push({ ...x, Status: 'Removed' }));
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try { await saveMany('SOA LINES', out); if (soaEd.due_date && soaEd.due_date !== (soaEffBill(b).due_typed || soaEffBill(b).due_date)) { const all = soaDues(); all[id] = soaEd.due_date; S.soa_dues = JSON.stringify(all); await save('Settings', { id: 'soa_dues', value: S.soa_dues }); }
+    delete soaEdits[id]; soaEd = null; toast('Saved to the SOA LINES tab'); render(); openSOA(id); }
+  catch(e){ R.forEach(r => delete r.done); btn.disabled = false; btn.textContent = 'Save to sheet'; toast('Not saved: ' + e.message); }
 }
 // Optional penalty: % typed on the SOA × the past due on it (unpaid from previous months), saved on that SOA
 const penLate = (t, due) => !!due && addDays(String(due).slice(0, 10), num(t && t.penalty_grace)) < today();   // past the due date plus the tenant's grace days
@@ -4142,6 +4286,9 @@ async function soaPaySave(){
     for (const x of sel.filter(x => x.pay.type === 'pd')) await save('Payments', { ...base, amount: x.a, applies_to: 'PD:' + x.pay.desc, notes: 'Past due: ' + x.pay.desc });
     for (const x of sel.filter(x => x.pay.type === 'charge')) { const c = DB.Charges.find(y => y.id === x.pay.id); if (c) { await save('Charges', { ...c, status: 'Paid', paid_date: date, paid_amount: x.a, method, paid_to: to, reference, proof_url });
       await save('Payments', { ...base, amount: x.a, applies_to: 'Other', notes: x.d }); } }
+    const lines = sel.map(x => x.pay.line && byId('SOA LINES', x.pay.line)).filter(Boolean);   // mark them Paid in the sheet too
+    if (lines.length) await saveMany('SOA LINES', lines.map(l => ({ ...l, Status: 'Paid' })));
+    if (isGeri(tid)) { const G = DB['PAST DUE DETAILS'].filter(r => isGeri(r['Business name']) && /^unpaid$/i.test(String(r.Status || '').trim()) && sel.some(x => x.pay.desc === String(r.Description).trim())); if (G.length) await saveMany('PAST DUE DETAILS', G.map(r => ({ ...r, Status: 'Paid' }))); }
     toast(`Payment saved: ${sel.length} item${sel.length > 1 ? 's' : ''} · ${ar}`); render();
     openAR(ar);   // straight to the acknowledgement receipt
   } catch(e){ btn.disabled = false; btn.textContent = 'Save payment'; toast('Save failed: ' + e.message); }

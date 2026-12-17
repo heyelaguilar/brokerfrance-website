@@ -6,7 +6,7 @@
 //   RESEND_API_KEY               already set — used to email SOAs and PDC reminders
 //   BROOKLAND_FROM_EMAIL         optional, default "201 Brookland Building <billing@francebrokerage.com>"
 //   BROOKLAND_ALLOWED_EMAILS     optional, comma-separated logins allowed to use the dashboard
-const { SCHEMA, TABS, reply, sheetsFromEnv, ensureTabs, loadAll, readSettings, pdcDigest, sendMail, newId } = require('../lib/brookland-sheet');
+const { saveRows, fillIds, TABS, reply, sheetsFromEnv, ensureTabs, loadAll, readSettings, pdcDigest, sendMail, newId } = require('../lib/brookland-sheet');
 
 exports.handler = async (event, context) => {
   if (event.httpMethod !== 'POST') return reply(405, { error: 'Method Not Allowed' });
@@ -26,7 +26,9 @@ exports.handler = async (event, context) => {
 
     if (body.action === 'load') {
       await ensureTabs(api);
-      return reply(200, { ok: true, data: await loadAll(api), serviceAccount: sa.client_email, user: by });
+      const data = await loadAll(api);
+      try { await fillIds(api, data); } catch (e) { console.warn('ids not filled:', e.message); }
+      return reply(200, { ok: true, data, serviceAccount: sa.client_email, user: by });
     }
 
     if (body.action === 'sendSOA' || body.action === 'sendPdcReminder') {
@@ -68,15 +70,15 @@ exports.handler = async (event, context) => {
       const rows = body.action === 'save' ? [body.row || {}] : (body.rows || []);
       if (!rows.length) return reply(400, { error: 'Nothing to save' });
       if (rows.length > 300) return reply(400, { error: 'Too many rows at once' });
-      const saved = await saveRows(api, tab, rows);
+      const saved = await saveRows(api, tab, rows, body.only && typeof body.only === 'object' ? body.only : null);
       console.log(`brookland ${tab} x${saved.length} saved by ${by}`);
       return reply(200, { ok: true, row: saved[0], rows: saved });
     }
 
     if (body.action === 'remove') {
       const ids = await ensureTabs(api);
-      const col = (await api(`/values/${encodeURIComponent(`'${tab}'!A:A`)}`)).values || [];
-      const idx = col.findIndex(r => r[0] === String(body.id));
+      const all = (await api(`/values/${encodeURIComponent(`'${tab}'`)}`)).values || [], ci = (all[0] || []).indexOf('id');   // the id is not always in column A
+      const idx = ci < 0 ? -1 : all.findIndex((r, i) => i && String(r[ci] ?? '') === String(body.id));
       if (idx < 1) return reply(404, { error: 'Row not found' });
       await api(':batchUpdate', 'POST', { requests: [{ deleteDimension: { range: { sheetId: ids[tab], dimension: 'ROWS', startIndex: idx, endIndex: idx + 1 } } }] });
       console.log(`brookland ${tab} ${body.id} deleted by ${by}`);
@@ -91,32 +93,3 @@ exports.handler = async (event, context) => {
 };
 
 const split = s => String(s || '').split(/[,;\s]+/).map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
-
-const colLetter = n => { let s = ''; n++; while (n) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
-
-// Upsert by id: existing ids are overwritten in place, new rows appended in one call.
-async function saveRows(api, tab, rows) {
-  let head = (await api(`/values/${encodeURIComponent(`'${tab}'!1:1`)}`)).values?.[0] || SCHEMA[tab];
-  // a new column (e.g. photo_url) that the sheet doesn't have yet: add it to the header first, or the value is silently dropped
-  const add = (SCHEMA[tab] || []).filter(c => !head.includes(c) && rows.some(r => r[c] != null && r[c] !== ''));
-  if (add.length) {
-    head = [...head, ...add];
-    try { await api(`/values/${encodeURIComponent(`'${tab}'!A1`)}?valueInputOption=RAW`, 'PUT', { values: [head] }); }
-    catch (e) { throw new Error(`Can't add column ${add.join(', ')} to the ${tab} tab (${e.message}). Add it at the end of row 1 in the sheet, or make the service account an Editor.`); }
-  }
-  const ids = ((await api(`/values/${encodeURIComponent(`'${tab}'!A:A`)}`)).values || []).map(r => r[0]);
-  const now = new Date().toISOString();
-  const updates = [], appends = [], out = [];
-  for (const r of rows) {
-    const row = { ...r, updated: now };
-    if (!row.id) row.id = newId(tab);
-    const values = head.map(h => row[h] == null ? '' : String(row[h]));
-    const idx = ids.indexOf(String(row.id));
-    if (idx > 0) updates.push({ range: `'${tab}'!A${idx + 1}:${colLetter(head.length - 1)}${idx + 1}`, values: [values] });
-    else { appends.push(values); ids.push(String(row.id)); }
-    out.push(row);
-  }
-  if (updates.length) await api('/values:batchUpdate', 'POST', { valueInputOption: 'RAW', data: updates });
-  if (appends.length) await api(`/values/${encodeURIComponent(`'${tab}'!A1`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, 'POST', { values: appends });
-  return out;
-}
