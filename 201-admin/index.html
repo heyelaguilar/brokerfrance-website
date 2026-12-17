@@ -2996,21 +2996,21 @@ async function whDel(id){
 // ── Disbursements: funds received from the company, and expenses charged to a fund or paid out of pocket (then reimbursed) ──
 const DS_CATS = ['Supplies','Repairs & maintenance','Transportation','Meals','Utilities','Government fees','Courier / postage','Others'];
 const DS_DOCS = ['OR','AR','Invoice','No receipt'];
-const DS_CHARGE = ['201 Brookland','BVI Admin','Realty','Personal'];
+const DS_CHARGE = ['201 Brookland','BVI Admin','STAREB','Realty','Personal'];
 // Realty and Personal carry a detail, saved in the same column: "Realty: Abucayan", "Personal: Medicine"
 const DS_REALTY = ['Abucayan','Casile Gavin'];
 const dsCt = v => { const m = /^(Realty|Personal)\s*:\s*(.+)$/i.exec(String(v || '').trim()); return m ? [DS_CHARGE.find(c => c.toLowerCase() === m[1].toLowerCase()), m[2].trim()] : [String(v || ''), '']; };
 const dsCtUsed = c => [...new Map(DB.Disbursements.map(d => dsCt(d.charge_to)).filter(x => x[0] === c && x[1]).map(x => [x[1].toLowerCase(), x[1]])).values()].sort((a, b) => a.localeCompare(b));
 const dsProjects = () => [...DS_REALTY, ...dsCtUsed('Realty').filter(p => !DS_REALTY.some(x => x.toLowerCase() === p.toLowerCase()))];   // a project typed once joins the list
-function dsCtShow(focus){
-  const c = $('ds-ct').value, other = c === 'Realty' && $('ds-pj').value === 'Others';
-  $('ds-pj-w').style.display = c === 'Realty' ? '' : 'none'; $('ds-pjo-w').style.display = other ? '' : 'none'; $('ds-ps-w').style.display = c === 'Personal' ? '' : 'none';
-  if (focus) { if (other) $('ds-pjo').focus(); else if (c === 'Personal') $('ds-ps').focus(); }
+function dsCtShow(focus){   // Realty and Personal: one text field, with the earlier entries as suggestions
+  const c = $('ds-ct').value, on = c === 'Realty' || c === 'Personal', x = $('ds-cx'); $('ds-cx-w').style.display = on ? '' : 'none'; if (!on) return;
+  $('ds-cx-t').textContent = c === 'Realty' ? 'Realty: project' : 'Personal: what for'; x.placeholder = c === 'Realty' ? 'e.g. Abucayan, Casile Gavin, Lumira' : 'e.g. Medicine, groceries';
+  $('ds-cx-l').innerHTML = (c === 'Realty' ? dsProjects() : dsCtUsed('Personal')).map(v => `<option value="${esc(v)}">`).join('');
+  if (focus) { x.value = ''; x.focus(); }
 }
 function dsCtValue(){   // null = the detail is still missing
   const c = $('ds-ct').value; if (c !== 'Realty' && c !== 'Personal') return c;
-  let v = (c === 'Personal' ? $('ds-ps').value : $('ds-pj').value === 'Others' ? $('ds-pjo').value : $('ds-pj').value).trim();
-  if (c === 'Realty') v = dsProjects().find(x => x.toLowerCase() === v.toLowerCase()) || v;
+  let v = $('ds-cx').value.trim(); v = (c === 'Realty' ? dsProjects() : dsCtUsed(c)).find(x => x.toLowerCase() === v.toLowerCase()) || v;
   return v ? `${c}: ${v}` : null;
 }
 let dsSel = new Set(), dsOpen = new Set(), dsAsc = false;
@@ -3221,9 +3221,7 @@ function dsForm(id, preset){
     <div class="fld wide"><label>Amount (₱)</label><input id="ds-a" type="number" step="any" inputmode="decimal" value="${esc(d.amount || '')}"></div>
     <div class="fld wide"><label>Description</label><input id="ds-desc" value="${esc(d.description || '')}" placeholder="e.g. Light bulbs for 3F hallway"></div>
     <div class="fld wide"><label>Charge to</label><select id="ds-ct" onchange="dsCtShow(1)">${opts(DS_CHARGE, ct || DS_CHARGE[0])}</select></div>
-    <div class="fld wide" id="ds-pj-w"><label>Project</label><select id="ds-pj" onchange="dsCtShow(1)"><option value="">Select project</option>${opts([...dsProjects(), 'Others'], ct === 'Realty' ? ctd : '')}</select></div>
-    <div class="fld wide" id="ds-pjo-w"><label>Project name</label><input id="ds-pjo" placeholder="e.g. Lumira"></div>
-    <div class="fld wide" id="ds-ps-w"><label>Personal: what for</label><input id="ds-ps" list="ds-ps-l" value="${ct === 'Personal' ? esc(ctd) : ''}" placeholder="e.g. Medicine, groceries"><datalist id="ds-ps-l">${dsCtUsed('Personal').map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
+    <div class="fld wide" id="ds-cx-w"><label id="ds-cx-t"></label><input id="ds-cx" list="ds-cx-l" value="${esc(ctd)}"><datalist id="ds-cx-l"></datalist></div>
     <div class="fld wide"><label>Fund from</label><select id="ds-f"><option value="">Reimburse — I paid (out of pocket)</option><option value="__direct" ${dsDirect(d) ? 'selected' : ''}>Company paid directly (not from a fund)</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
     <div class="fld wide"><label>Upload receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div><button type="button" class="btn sm ghost" id="ds-ltbtn" style="margin-top:8px;${d.receipt_url ? '' : 'display:none'}" onclick="ltOpen(dsLtSrc || '${esc(d.receipt_url || '')}')">Select text from receipt</button></div>
     <details class="fld wide more"${id && (d.doc_no || d.vendor || d.vendor_tin || d.vendor_address) ? ' open' : ''}><summary>More details</summary><div class="more-in">
@@ -3276,7 +3274,7 @@ async function dsSave(){
   if (!row.date) return toast('Set the date');
   if (!row.amount) return toast('Enter the amount');
   if (!row.description) return toast('Enter what it was for');
-  if (row.charge_to === null) return toast($('ds-ct').value === 'Personal' ? 'Type what the personal expense is for' : $('ds-pj').value === 'Others' ? 'Type the project name' : 'Select the project');
+  if (row.charge_to === null) return toast($('ds-ct').value === 'Personal' ? 'Type what the personal expense is for' : 'Type the realty project');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
     if (proofPicked) { btn.textContent = 'Uploading receipt…'; row.receipt_url = await uploadProof(proofPicked); }
