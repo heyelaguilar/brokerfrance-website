@@ -3804,17 +3804,30 @@ const GERI_DUE = [['AUG 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 8598.03], ['O
 const GERI_STATEMENT = [['PAST DUE (BEFORE JUN 2026)', 24000], ['JUN 2026 (RENT, CUSA, WASTE)', 6000], ['JUL 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 12359.76], GERI_DUE[0], ['SEP 2026 (MERALCO)', 2564.65], GERI_DUE[1],
   ['PAYMENT MADE (AUG 10, 2026)', -25000], ['PAYMENT MADE (AUG 13, 2026)', -6000], ['PAYMENT MADE (SEP 24, 2026)', -2564.65], ['PAYMENT MADE (OCT 1, 2026)', -11359.76]];
 const geriPaid = id => pdPaid(id).filter(p => GERI_DUE.some(r => String(p.applies_to).slice(3).trim().toLowerCase() === r[0].toLowerCase()));
-// Squeeze Spot, Andrei's, Ashcol: what their SOA shows as past due (with penalty; bills not yet due are left out). null = no SOA to read from
+// What each tenant's SOA shows as past due, as of today: once the tenant's own due day has passed, everything unpaid on that month's SOA;
+// before that, only the older balances. Utility bills count from their own due date. Penalties included.
 function soaOverdue(t, m){
-  const b = t && soaFollow(t) && DB.Bills.filter(x => x.tenant_id === t.id && x.period <= m).sort((x, y) => y.period.localeCompare(x.period))[0]; if (!b) return null;
-  let rows = soaRows(soaPenNow(t, b)).rows.filter(r => /^(PAST DUE|PENALTY)\b/i.test(r[0]) && !r.notDue);
+  if (!t) return null;
+  const saved = DB.Bills.filter(x => x.tenant_id === t.id), strip = r => [String(r[0]).replace(/^PAST DUE:?\s*/i, '').replace(/, READING [^)]*/i, '').replace(/^PENALTY \((\d+(?:\.\d+)?%).*$/i, 'PENALTY ($1)'), r[1]];
+  let rows;
+  if (soaFollow(t)) {
+    const b = saved.filter(x => x.period <= m).sort((x, y) => y.period.localeCompare(x.period))[0]; if (!b) return null;
+    rows = soaRows(soaPenNow(t, b)).rows.filter(r => /^(PAST DUE|PENALTY)\b/i.test(r[0]) && !r.notDue);
+  } else {
+    const b = saved.find(x => x.period === m), c = computeBill(t, m, {}), pen = num(b?.penalty), day = num(t.due_day), due = day ? dayOf(m, day) : '';
+    const late = !!due && due < today() && !soaHold(t);
+    rows = soaRows({ id: '', ...(b || {}), ...c, penalty: pen, total: r2(c.total + pen), tenant_id: t.id, period: m, bill_date: b?.bill_date || today(), due_date: due || dayOf(m, 28) }).rows.filter(r => {
+      if (r.pay?.type === 'elec') { const e = byId('ElecBills', r.pay.id), mt = e && byId('Meters', e.meter_id), P = e && DB.ElecPeriods.find(x => x.id === (utilOf(mt || {}) === 'Primewater' ? 'PW-' : '') + e.period); if (P && P.due_date) return String(P.due_date).slice(0, 10) < today(); }
+      return late || /^PAST DUE\b/i.test(r[0]);
+    });
+  }
   if (/andrei/i.test([t.tenant_name, t.trade_name].join(' '))) rows = soaMerge(rows);
-  return { total: r2(rows.reduce((x, r) => x + r[1], 0)), lines: rows.map(r => [String(r[0]).replace(/^PAST DUE:?\s*/i, '').replace(/, READING [^)]*/i, '').replace(/^PENALTY \((\d+(?:\.\d+)?%).*$/i, 'PENALTY ($1)'), r[1]]) };
+  return { total: Math.max(0, r2(rows.reduce((x, r) => x + r[1], 0))), lines: rows.map(strip) };
 }
-// Past due list on the Overview = the PAST DUE tab, with the SOA figures for the tenants above (added if they are not in the tab)
+// Past due list on the Overview = the PAST DUE tab, with the SOA figures for every active tenant (added if they are not in the tab)
 function pdOverview(m){
   const L = pdSheetList().map(r => { const o = r.t && soaOverdue(r.t, m); return o ? { ...r, pd: o.total, lines: o.lines } : r; });
-  activeTenants().filter(t => soaFollow(t) && !L.some(r => r.t && r.t.id === t.id)).forEach(t => { const o = soaOverdue(t, m); if (o) L.push({ name: t.tenant_name || t.trade_name, t, pd: o.total, lines: o.lines, rem: '' }); });
+  activeTenants().filter(t => !L.some(r => r.t && r.t.id === t.id)).forEach(t => { const o = soaOverdue(t, m); if (o) L.push({ name: t.tenant_name || t.trade_name, t, pd: o.total, lines: o.lines, rem: '' }); });
   // moved-out tenants who still owe always stay on the list, even if their row is missing from the tab
   const typed = pdTab().map(r => String(r.business_name || r.tenant || '')), names = [...new Set((DB['PAST DUE DETAILS'] || []).map(pdNorm).map(r => String(r.business_name || '').trim()).filter(Boolean))];
   [/geri/i, /dopeboy/i, /zsthree/i].forEach(re => { if (typed.some(n => re.test(n))) return; const n = names.find(x => re.test(x)) || (re.test('geri') ? 'Squeeze Spot (Geri)' : ''), b = n && pastBill('PAST:' + n); if (b) L.push({ name: n, t: undefined, pd: r2(b.lines.reduce((x, l) => x + l[1], 0)), lines: b.lines, rem: '' }); });
