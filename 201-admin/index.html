@@ -3797,8 +3797,8 @@ function soaRows(bill, noSheetPD){
 // Past due comes from the PastDue tab of the sheet once it has rows (edit there; Paid rows drop off the SOA)
 // Your PAST DUE tab (Business name | Due | REMARKS): one line per tenant, blank Due = no past due
 // Lemongrass House / Beautiful Life: CUSA Oct 2025 to Nov 2026 = 14 × ₱4,000 = ₱56,000 (ELA, Dec 17, 2026). The tab still had the total up to October;
-// any other figure typed in the tab later wins.
-const pdFix = r => /beautiful life|lemongrass/i.test(String(r.business_name || r.tenant || '')) && num(r.due ?? r.amount) >= 52000 && num(r.due ?? r.amount) <= 60000 ? { ...r, due: 56000, ...('amount' in r ? { amount: 56000 } : {}), remarks: 'CUSA (OCT 2025 TO NOV 2026)', description: '' } : r;
+// once the tab's REMARKS mention November, whatever is typed in the tab wins.
+const pdFix = r => /beautiful life|lemongrass/i.test(String(r.business_name || r.tenant || '')) && !/nov/i.test(String(r.remarks || '') + String(r.description || '')) && num(r.due ?? r.amount) >= 52000 && num(r.due ?? r.amount) <= 60000 ? { ...r, due: 56000, ...('amount' in r ? { amount: 56000 } : {}), remarks: 'CUSA (OCT 2025 TO NOV 2026)', description: '' } : r;
 const pdTab = () => (DB['PAST DUE'] || []).map(r => pdFix(pdNorm(r))).filter(r => { const n = String(r.business_name || r.tenant || '').trim(); return n && !/^total$/i.test(n); });
 const pdSheetOn = () => pdTab().length > 0;
 // Geri Santos (moved out): balance per ELA's statement of Dec 16, 2026 = ₱11,024.63. This replaces the older ₱23,084.39 typed in the PAST DUE tabs.
