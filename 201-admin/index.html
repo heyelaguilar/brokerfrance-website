@@ -2997,6 +2997,22 @@ async function whDel(id){
 const DS_CATS = ['Supplies','Repairs & maintenance','Transportation','Meals','Utilities','Government fees','Courier / postage','Others'];
 const DS_DOCS = ['OR','AR','Invoice','No receipt'];
 const DS_CHARGE = ['201 Brookland','BVI Admin','Realty','Personal'];
+// Realty and Personal carry a detail, saved in the same column: "Realty: Abucayan", "Personal: Medicine"
+const DS_REALTY = ['Abucayan','Casile Gavin'];
+const dsCt = v => { const m = /^(Realty|Personal)\s*:\s*(.+)$/i.exec(String(v || '').trim()); return m ? [DS_CHARGE.find(c => c.toLowerCase() === m[1].toLowerCase()), m[2].trim()] : [String(v || ''), '']; };
+const dsCtUsed = c => [...new Map(DB.Disbursements.map(d => dsCt(d.charge_to)).filter(x => x[0] === c && x[1]).map(x => [x[1].toLowerCase(), x[1]])).values()].sort((a, b) => a.localeCompare(b));
+const dsProjects = () => [...DS_REALTY, ...dsCtUsed('Realty').filter(p => !DS_REALTY.some(x => x.toLowerCase() === p.toLowerCase()))];   // a project typed once joins the list
+function dsCtShow(focus){
+  const c = $('ds-ct').value, other = c === 'Realty' && $('ds-pj').value === 'Others';
+  $('ds-pj-w').style.display = c === 'Realty' ? '' : 'none'; $('ds-pjo-w').style.display = other ? '' : 'none'; $('ds-ps-w').style.display = c === 'Personal' ? '' : 'none';
+  if (focus) { if (other) $('ds-pjo').focus(); else if (c === 'Personal') $('ds-ps').focus(); }
+}
+function dsCtValue(){   // null = the detail is still missing
+  const c = $('ds-ct').value; if (c !== 'Realty' && c !== 'Personal') return c;
+  let v = (c === 'Personal' ? $('ds-ps').value : $('ds-pj').value === 'Others' ? $('ds-pjo').value : $('ds-pj').value).trim();
+  if (c === 'Realty') v = dsProjects().find(x => x.toLowerCase() === v.toLowerCase()) || v;
+  return v ? `${c}: ${v}` : null;
+}
 let dsSel = new Set(), dsOpen = new Set(), dsAsc = false;
 function dsSort(){ dsAsc = !dsAsc; rDisb(); }
 let fdAsc = false;
@@ -3052,7 +3068,7 @@ function dsReportHTML(){
   const R = dsReportData(), sum = a => a.reduce((x, d) => x + num(d.amount), 0), P = v => peso(v);
   const ff = R.rows.filter(d => d.fund_id), op = R.rows.filter(d => !d.fund_id && !dsDirect(d)), cp = R.rows.filter(dsDirect), owed = R.rows.filter(dsOwed);
   const rec = sum(R.funds), net = Math.round((sum(owed) - R.cash) * 100) / 100;
-  const byCharge = DS_CHARGE.concat(['']).map(c => [c || 'Unassigned', sum(R.rows.filter(d => (d.charge_to || '') === c))]).filter(([, v]) => v);
+  const byCharge = [...DS_CHARGE.flatMap(c => [c, ...dsCtUsed(c).map(x => `${c}: ${x}`)]), ''].map(c => [c || 'Unassigned', sum(R.rows.filter(d => (([a, b]) => b ? `${a}: ${b}` : a)(dsCt(d.charge_to)).toLowerCase() === c.toLowerCase()))]).filter(([, v]) => v);
   const th = 'style="text-align:left;border-bottom:1.2px solid #222;padding:3px 5px;font-size:9px;text-transform:uppercase;letter-spacing:.03em"', td = 'style="border-bottom:1px solid #e2e2e2;padding:2.5px 5px;vertical-align:top;font-size:10px"', tdd = td.replace('top;', 'top;white-space:nowrap;'), tdc = td.replace('top;', 'top;text-align:center;'), tdr = 'style="border-bottom:1px solid #e2e2e2;padding:2.5px 5px;text-align:right;white-space:nowrap;vertical-align:top;font-size:10px"';
   const thr = th.replace('text-align:left', 'text-align:right'), tdn = tdr.replace('text-align:right', 'text-align:right;color:#555');
   const box = (l, v, b) => `<td style="border:1px solid #ccc;padding:5px 8px;width:25%${b ? ';background:#f3f3f3' : ''}"><div style="font-size:9px;color:#555;text-transform:uppercase;letter-spacing:.03em">${l}</div><div style="font-size:13px;font-weight:${b ? 800 : 700}">${v}</div></td>`;
@@ -3197,13 +3213,17 @@ function dsForm(id, preset){
   dsLtSrc = null;
   const d = id ? DB.Disbursements.find(x => x.id === id) : { date: today(), paid_by: set('ds_default_payer') || 'Ella', doc_type: 'OR', fund_id: (DB.Funds || []).filter(f => fdStatus(f) === 'Open').length === 1 ? (DB.Funds || []).find(f => fdStatus(f) === 'Open').id : '', ...(preset || {}) };
   const fundOpts = (DB.Funds || []).filter(f => fdStatus(f) !== 'Liquidated' || f.id === d.fund_id).sort((a, b) => String(b.date).localeCompare(a.date));
+  const [ct, ctd] = dsCt(d.charge_to);
   editing = { ds: id || '' };
   $('modal').classList.remove('wide'); $('m-body').className = 'body';
   $('m-title').textContent = id ? 'Expense' : 'Add expense';
   $('m-body').innerHTML = `<div class="fld wide"><label>Date</label><input id="ds-d" type="date" value="${esc(d.date || '')}"></div>
     <div class="fld wide"><label>Amount (₱)</label><input id="ds-a" type="number" step="any" inputmode="decimal" value="${esc(d.amount || '')}"></div>
     <div class="fld wide"><label>Description</label><input id="ds-desc" value="${esc(d.description || '')}" placeholder="e.g. Light bulbs for 3F hallway"></div>
-    <div class="fld wide"><label>Charge to</label><select id="ds-ct">${opts(DS_CHARGE, d.charge_to || DS_CHARGE[0])}</select></div>
+    <div class="fld wide"><label>Charge to</label><select id="ds-ct" onchange="dsCtShow(1)">${opts(DS_CHARGE, ct || DS_CHARGE[0])}</select></div>
+    <div class="fld wide" id="ds-pj-w"><label>Project</label><select id="ds-pj" onchange="dsCtShow(1)"><option value="">Select project</option>${opts([...dsProjects(), 'Others'], ct === 'Realty' ? ctd : '')}</select></div>
+    <div class="fld wide" id="ds-pjo-w"><label>Project name</label><input id="ds-pjo" placeholder="e.g. Lumira"></div>
+    <div class="fld wide" id="ds-ps-w"><label>Personal: what for</label><input id="ds-ps" list="ds-ps-l" value="${ct === 'Personal' ? esc(ctd) : ''}" placeholder="e.g. Medicine, groceries"><datalist id="ds-ps-l">${dsCtUsed('Personal').map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>
     <div class="fld wide"><label>Fund from</label><select id="ds-f"><option value="">Reimburse — I paid (out of pocket)</option><option value="__direct" ${dsDirect(d) ? 'selected' : ''}>Company paid directly (not from a fund)</option>${fundOpts.map(f => `<option value="${f.id}" ${f.id === d.fund_id ? 'selected' : ''}>${esc(f.purpose || f.source || 'Fund')} · bal ${esc(peso(fdBal(f)))}</option>`).join('')}</select></div>
     <div class="fld wide"><label>Upload receipt (optional)</label>${proofZone(d.receipt_url)}<div id="ds-ocr" class="muted" style="font-size:12px;margin-top:4px">Upload or paste the receipt — the amount and date fill in when they can be read.</div><button type="button" class="btn sm ghost" id="ds-ltbtn" style="margin-top:8px;${d.receipt_url ? '' : 'display:none'}" onclick="ltOpen(dsLtSrc || '${esc(d.receipt_url || '')}')">Select text from receipt</button></div>
     <details class="fld wide more"${id && (d.doc_no || d.vendor || d.vendor_tin || d.vendor_address) ? ' open' : ''}><summary>More details</summary><div class="more-in">
@@ -3213,6 +3233,7 @@ function dsForm(id, preset){
     <div class="fld wide"><label>TIN</label><input id="ds-tin" inputmode="numeric" value="${esc(d.vendor_tin || '')}" placeholder="000-000-000-000"></div>
     <div class="fld wide"><label>Address</label><input id="ds-addr" value="${esc(d.vendor_address || '')}"></div>
     </div></details>`;
+  dsCtShow();
   wireProofZone();
   window.onProofSet = f => dsReadReceipt(f);
   $('m-foot').innerHTML = `<div class="left">${id ? `<button class="btn danger" onclick="dsDel('${id}')">Delete</button>` : ''}</div><button class="btn ghost" onclick="closeForm()">Cancel</button><button class="btn" id="m-save" onclick="dsSave()">Save</button>`;
@@ -3250,11 +3271,12 @@ async function dsSave(){
   const id = editing.ds, d = id ? DB.Disbursements.find(x => x.id === id) : {}, btn = $('m-save');
   const src = $('ds-f').value, direct = src === '__direct', fund_id = direct ? '' : src;
   const row = { ...d, date: $('ds-d').value, amount: num($('ds-a').value), description: $('ds-desc').value.trim(), vendor: $('ds-v').value.trim(), vendor_tin: $('ds-tin').value.trim(), vendor_address: $('ds-addr').value.trim(), 
-    fund_id, charge_to: $('ds-ct').value, doc_type: $('ds-dt').value, doc_no: $('ds-dn').value.trim(), status: direct ? DS_DIRECT : fund_id ? 'From fund' : (d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse') };
+    fund_id, charge_to: dsCtValue(), doc_type: $('ds-dt').value, doc_no: $('ds-dn').value.trim(), status: direct ? DS_DIRECT : fund_id ? 'From fund' : (d.status === 'Reimbursed' ? 'Reimbursed' : 'To reimburse') };
   if (direct || (!fund_id && d.status === 'From fund')) { row.reimbursed_date = ''; row.reimbursed_ref = ''; row.reimbursed_proof = ''; }
   if (!row.date) return toast('Set the date');
   if (!row.amount) return toast('Enter the amount');
   if (!row.description) return toast('Enter what it was for');
+  if (row.charge_to === null) return toast($('ds-ct').value === 'Personal' ? 'Type what the personal expense is for' : $('ds-pj').value === 'Others' ? 'Type the project name' : 'Select the project');
   btn.disabled = true; btn.textContent = 'Saving…';
   try {
     if (proofPicked) { btn.textContent = 'Uploading receipt…'; row.receipt_url = await uploadProof(proofPicked); }
