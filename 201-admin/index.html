@@ -3066,9 +3066,11 @@ function dsReportData(){
 const dsSrcName = d => { const f = d.fund_id && fdById(d.fund_id); return d.fund_id ? (f ? (f.purpose || 'Fund') : 'Fund') : dsDirect(d) ? 'Company paid' : 'Own pocket'; };
 function dsReportHTML(){
   const R = dsReportData(), sum = a => a.reduce((x, d) => x + num(d.amount), 0), P = v => peso(v);
-  const ff = R.rows.filter(d => d.fund_id), op = R.rows.filter(d => !d.fund_id && !dsDirect(d)), cp = R.rows.filter(dsDirect), owed = R.rows.filter(dsOwed);
+  const owed = R.rows.filter(dsOwed);
   const rec = sum(R.funds), net = Math.round((sum(owed) - R.cash) * 100) / 100;
-  const byCharge = [...DS_CHARGE.flatMap(c => [c, ...dsCtUsed(c).map(x => `${c}: ${x}`)]), ''].map(c => [c || 'Unassigned', sum(R.rows.filter(d => (([a, b]) => b ? `${a}: ${b}` : a)(dsCt(d.charge_to)).toLowerCase() === c.toLowerCase()))]).filter(([, v]) => v);
+  // one total per charge to: these five always, then anything else that has an amount, so it adds up to the total expenses
+  const chargeOf = d => { const [a, b] = dsCt(d.charge_to); return a === 'Personal' ? 'Personal' : a === 'Realty' ? (b ? dsProjects().find(x => x.toLowerCase() === b.toLowerCase()) || b : 'Realty (no project)') : a || 'Unassigned'; };
+  const first = ['201 Brookland', 'Personal', ...DS_REALTY, 'BVI Admin'], byCharge = [...new Set([...first, 'STAREB', ...dsProjects(), 'Realty (no project)', ...R.rows.map(chargeOf)])].map(c => [c, sum(R.rows.filter(d => chargeOf(d) === c))]).filter(([c, v]) => v || first.includes(c));
   const th = 'style="text-align:left;border-bottom:1.2px solid #222;padding:3px 5px;font-size:9px;text-transform:uppercase;letter-spacing:.03em"', td = 'style="border-bottom:1px solid #e2e2e2;padding:2.5px 5px;vertical-align:top;font-size:10px"', tdd = td.replace('top;', 'top;white-space:nowrap;'), tdc = td.replace('top;', 'top;text-align:center;'), tdr = 'style="border-bottom:1px solid #e2e2e2;padding:2.5px 5px;text-align:right;white-space:nowrap;vertical-align:top;font-size:10px"';
   const thr = th.replace('text-align:left', 'text-align:right'), tdn = tdr.replace('text-align:right', 'text-align:right;color:#555');
   const box = (l, v, b) => `<td style="border:1px solid #ccc;padding:5px 8px;width:25%${b ? ';background:#f3f3f3' : ''}"><div style="font-size:9px;color:#555;text-transform:uppercase;letter-spacing:.03em">${l}</div><div style="font-size:13px;font-weight:${b ? 800 : 700}">${v}</div></td>`;
@@ -3079,7 +3081,9 @@ function dsReportHTML(){
     <div><span style="font-size:15px;font-weight:800">Liquidation Report</span> <span style="color:#555">· 201 Brookland</span></div>
     <div style="text-align:right;color:#333">${fmtDate(R.from)} – ${fmtDate(R.to)}${R.show ? ` · ${esc($('f-ds-show').selectedOptions[0].text)}` : ''} · Prepared ${fmtDate(today())}</div></div>
   <table style="width:100%;border-collapse:collapse;margin-bottom:3px"><tr>${box('Funds received', P(rec))}${box('Total expenses', P(sum(R.rows)))}${box(`Cash on hand · ${fmtDate(R.end)}`, P(R.cash))}${net >= 0 ? box('For reimbursement', P(net), 1) : box('Cash to return', P(-net), 1)}</tr></table>
-  <div style="color:#555;margin-bottom:9px">Expenses: from funds ${P(sum(ff))} · own pocket ${P(sum(op))} · company paid ${P(sum(cp))} · to reimburse ${P(sum(owed))}${byCharge.length ? ` &nbsp;|&nbsp; By charge to: ${byCharge.map(([c, v]) => `${esc(c)} ${P(v)}`).join(' · ')}` : ''}</div>
+  <div style="font-weight:800;margin:9px 0 2px">Summary</div><table style="width:50%;border-collapse:collapse;margin-bottom:9px;page-break-inside:avoid"><tr><th ${th}>Charge to</th><th ${thr}>Amount</th></tr>
+    ${byCharge.map(([c, v]) => `<tr><td ${td}>${esc(c)}</td><td ${tdr}>${P(v)}</td></tr>`).join('')}
+    <tr><td ${td}><b>Total</b></td><td ${tdr}><b>${P(sum(R.rows))}</b></td></tr></table>
   ${R.funds.length ? `<div style="font-weight:800;margin:0 0 2px">Funds received</div><table style="width:100%;border-collapse:collapse;margin-bottom:9px"><tr><th ${th}>Date</th><th ${th}>Purpose</th><th ${th}>Mode</th><th ${thr}>Amount</th></tr>
     ${R.funds.map(f => `<tr><td ${tdd}>${fmtDate(f.date)}</td><td ${td}>${esc(f.purpose || '')}</td><td ${td}>${esc(f.mode || '')}</td><td ${tdr}>${P(num(f.amount))}</td></tr>`).join('')}
     <tr><td colspan="3" ${td}><b>Total</b></td><td ${tdr}><b>${P(rec)}</b></td></tr></table>` : ''}
