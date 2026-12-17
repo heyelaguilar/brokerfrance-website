@@ -275,6 +275,7 @@ tr[style*="green-l"] td,tr[style*="background:var(--green-l)"] td{background:#F1
 #app #pd-tbl .pd-lines{display:block!important;padding-left:18px}
 #app #pd-tbl .pd-lines>div{display:flex!important;justify-content:space-between;gap:24px;color:var(--ink3)}
 #app #pd-tbl .pd-lines span{display:inline!important}
+#app #pd-tbl .pd-lines{flex:1;min-width:0}#app #pd-tbl .pd-lines span:first-child{white-space:normal!important}#app #pd-tbl .pd-lines{width:100%}#app #pd-tbl .pd-wrap{flex-wrap:wrap;justify-content:flex-end}#app #pd-tbl .pd-lines{flex-basis:100%}#app #pd-tbl .pd-lines span+span{white-space:nowrap}#app #pd-tbl .pd-det td{max-width:0}
 #app #pd-tbl .pd-rem{display:inline-block!important;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;color:var(--ink3)}
 #app #pd-tbl .pd-wrap{display:flex!important;justify-content:space-between;align-items:center;gap:12px}
 #app #pd-tbl .pd-act{display:flex!important;gap:6px;flex-shrink:0}
@@ -1935,7 +1936,7 @@ function rOverview(){
   const actv = DB.Tenants.filter(t => (t.status||'Active') === 'Active').length, notice = DB.Tenants.filter(t => t.status === 'Notice to Vacate').length;
   const mon = fmtMonth(m).split(' ')[0];
   const toColl = SUM.tp + SUM.tb, unpaid = (ST.btAmt['Unpaid'] || 0) + (ST.btAmt['On hold'] || 0);   // on-hold (e.g. Bedoo) counts as unpaid too   // PDCs on hand aren't unpaid — the checks are already with us
-  const PD = new Map(activeTenants().map(t => [t.id, soaPastDue(t, m)])), pdTenants = pdSheetOn() ? pdSheetList() : activeTenants().filter(t => PD.get(t.id).total > 0), pastDue = pdSheetOn() ? r2(pdSheetList().reduce((x, r) => x + r.pd, 0)) : r2(pdTenants.reduce((x,t) => x + PD.get(t.id).total, 0));
+  const PD = new Map(activeTenants().map(t => [t.id, (pdSheetOn() && soaOverdue(t, m)) || soaPastDue(t, m)])), pdTenants = pdSheetOn() ? pdOverview(m) : activeTenants().filter(t => PD.get(t.id).total > 0), pastDue = pdSheetOn() ? r2(pdOverview(m).reduce((x, r) => x + r.pd, 0)) : r2(pdTenants.reduce((x,t) => x + PD.get(t.id).total, 0));
   const k = [
     ['Monthly income', peso(SUM.tr + SUM.tc), 'Rent + CUSA', ''],
     ['Monthly collection', peso(toColl), `Due this ${mon}`, ''],
@@ -2081,7 +2082,7 @@ function rCollectibles(m){
   $('mc-tbl').innerHTML = (all.length || mcRows.length) ? `<tr><th>Business name</th><th>Due</th><th class="num">PDC</th><th class="num">Bank transfer</th><th class="num">Subtotal</th></tr>${coll.join('')}
     <tr style="background:var(--green-l)"><td><b>Total</b></td><td></td><td class="num"><b>${amt(tp)}</b></td><td class="num"><b>${amt(tb)}</b></td><td class="num"><b style="font-size:15px">${amt(tp + tb)}</b></td></tr>` : '';
   // Past due: unpaid SOA balances from before this month, plus what's still unpaid this month
-  const pdRows = pdSheetOn() ? pdSheetList().map(r => ({ ...r, now: 0 })) : all.map(t => {
+  const pdRows = pdSheetOn() ? pdOverview(m).map(r => ({ ...r, now: 0 })) : all.map(t => {
       const x = soaPastDue(t, m); if (!(x.total > 0)) return null;
       return { t, name: t.tenant_name, pd: x.total, rem: x.items.map(r => r[0].replace(/^PAST DUE:?\s*/i, '')).filter(Boolean).join('; '), now: ST.btLeft[t.id] || 0 };
     }).filter(Boolean);
@@ -2090,7 +2091,7 @@ function rCollectibles(m){
   $('pd-tbl').innerHTML = pdRows.length ? `<tr><th>Business name</th><th class="num">Due</th></tr>` + pdRows.map((r, i) => {
       const items = String(r.rem || '').split(/\s*;\s*/).filter(Boolean);
       return `<tr class="click" onclick="pdToggle(${i})"><td><span class="pd-caret" id="pdc-${i}">▸</span> <div class="name" title="${esc(r.name)}">${esc(r.name)}</div></td><td class="num"><b>${amt(r.pd)}</b></td></tr>`
-        + `<tr class="pd-det" id="pdd-${i}" style="display:none"><td colspan="2"><div class="pd-wrap"><div class="pd-lines">${items.length ? items.map(x => `<div><span>${esc(x)}</span></div>`).join('') : '<div><span>No details in the sheet</span></div>'}</div>${r.t && activeTenants().some(x => x.id === r.t.id) ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();pdViewSOA('${r.t.id}', this)">View SOA</button></div>` : isGeri(r.name) || pdDetails(r.name).length ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();openSOA('PAST:${esc(r.name).replace(/'/g, '&#39;')}')">View SOA</button></div>` : ''}</div></td></tr>`; }).join('')
+        + `<tr class="pd-det" id="pdd-${i}" style="display:none"><td colspan="2"><div class="pd-wrap"><div class="pd-lines">${r.lines && r.lines.length ? r.lines.map(x => `<div><span>${esc(x[0])}</span><span>${amt(x[1])}</span></div>`).join('') : items.length ? items.map(x => `<div><span>${esc(x)}</span></div>`).join('') : '<div><span>No details in the sheet</span></div>'}</div>${r.t && activeTenants().some(x => x.id === r.t.id) ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();pdViewSOA('${r.t.id}', this)">View SOA</button></div>` : isGeri(r.name) || pdDetails(r.name).length ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();openSOA('PAST:${esc(r.name).replace(/'/g, '&#39;')}')">View SOA</button></div>` : ''}</div></td></tr>`; }).join('')
       + `<tr style="background:var(--green-l)"><td><b>Total</b></td><td class="num"><b>${amt(pdTot)}</b></td></tr>`
     : `<tr><td><div class="empty">No past due balances.</div></td></tr>`;
 
@@ -3803,11 +3804,27 @@ const GERI_DUE = [['AUG 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 8598.03], ['O
 const GERI_STATEMENT = [['PAST DUE (BEFORE JUN 2026)', 24000], ['JUN 2026 (RENT, CUSA, WASTE)', 6000], ['JUL 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 12359.76], GERI_DUE[0], ['SEP 2026 (MERALCO)', 2564.65], GERI_DUE[1],
   ['PAYMENT MADE (AUG 10, 2026)', -25000], ['PAYMENT MADE (AUG 13, 2026)', -6000], ['PAYMENT MADE (SEP 24, 2026)', -2564.65], ['PAYMENT MADE (OCT 1, 2026)', -11359.76]];
 const geriPaid = id => pdPaid(id).filter(p => GERI_DUE.some(r => String(p.applies_to).slice(3).trim().toLowerCase() === r[0].toLowerCase()));
+// Squeeze Spot, Andrei's, Ashcol: what their SOA shows as past due (with penalty; bills not yet due are left out). null = no SOA to read from
+function soaOverdue(t, m){
+  const b = t && soaFollow(t) && DB.Bills.filter(x => x.tenant_id === t.id && x.period <= m).sort((x, y) => y.period.localeCompare(x.period))[0]; if (!b) return null;
+  let rows = soaRows(soaPenNow(t, b)).rows.filter(r => /^(PAST DUE|PENALTY)\b/i.test(r[0]) && !r.notDue);
+  if (/andrei/i.test([t.tenant_name, t.trade_name].join(' '))) rows = soaMerge(rows);
+  return { total: r2(rows.reduce((x, r) => x + r[1], 0)), lines: rows.map(r => [String(r[0]).replace(/^PAST DUE:?\s*/i, '').replace(/, READING [^)]*/i, '').replace(/^PENALTY \((\d+(?:\.\d+)?%).*$/i, 'PENALTY ($1)'), r[1]]) };
+}
+// Past due list on the Overview = the PAST DUE tab, with the SOA figures for the tenants above (added if they are not in the tab)
+function pdOverview(m){
+  const L = pdSheetList().map(r => { const o = r.t && soaOverdue(r.t, m); return o ? { ...r, pd: o.total, lines: o.lines } : r; });
+  activeTenants().filter(t => soaFollow(t) && !L.some(r => r.t && r.t.id === t.id)).forEach(t => { const o = soaOverdue(t, m); if (o) L.push({ name: t.tenant_name || t.trade_name, t, pd: o.total, lines: o.lines, rem: '' }); });
+  // moved-out tenants who still owe always stay on the list, even if their row is missing from the tab
+  const typed = pdTab().map(r => String(r.business_name || r.tenant || '')), names = [...new Set((DB['PAST DUE DETAILS'] || []).map(pdNorm).map(r => String(r.business_name || '').trim()).filter(Boolean))];
+  [/geri/i, /dopeboy/i, /zsthree/i].forEach(re => { if (typed.some(n => re.test(n))) return; const n = names.find(x => re.test(x)) || (re.test('geri') ? 'Squeeze Spot (Geri)' : ''), b = n && pastBill('PAST:' + n); if (b) L.push({ name: n, t: undefined, pd: r2(b.lines.reduce((x, l) => x + l[1], 0)), lines: b.lines, rem: '' }); });
+  return L.filter(r => r.pd > 0.004);
+}
 const pdSheetList = () => pdTab().filter(r => num(r.due ?? r.amount) > 0).map(r => {
   const name = String(r.business_name || r.tenant).trim();
   const t = DB.Tenants.find(x => [x.tenant_name, x.trade_name].some(y => y && String(y).trim().toLowerCase() === name.toLowerCase()));
   const pid = t ? t.id : 'PAST:' + name, rem = String(r.remarks || r.description || '').trim();
-  if (!t && isGeri(name)) { const L = pastBill(pid).lines; return { name, t, pd: r2(L.reduce((x, l) => x + l[1], 0)), rem: L.map(l => l[0]).join('; ') }; }
+  if (!t && isGeri(name)) { const L = pastBill(pid).lines; return { name, t, pd: r2(L.reduce((x, l) => x + l[1], 0)), rem: L.map(l => l[0]).join('; '), lines: L }; }
   const paid = t ? (pdPaidDesc(pid, rem || 'PAST DUE') ? num(r.due ?? r.amount) : 0) : r2(pdPaid(pid).reduce((x, p) => x + num(p.amount), 0));
   return { name, t, pd: Math.max(0, r2(num(r.due ?? r.amount) - paid)), rem };
 }).filter(r => r.pd > 0.004);
