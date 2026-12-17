@@ -2090,7 +2090,7 @@ function rCollectibles(m){
   $('pd-tbl').innerHTML = pdRows.length ? `<tr><th>Business name</th><th class="num">Due</th></tr>` + pdRows.map((r, i) => {
       const items = String(r.rem || '').split(/\s*;\s*/).filter(Boolean);
       return `<tr class="click" onclick="pdToggle(${i})"><td><span class="pd-caret" id="pdc-${i}">▸</span> <div class="name" title="${esc(r.name)}">${esc(r.name)}</div></td><td class="num"><b>${amt(r.pd)}</b></td></tr>`
-        + `<tr class="pd-det" id="pdd-${i}" style="display:none"><td colspan="2"><div class="pd-wrap"><div class="pd-lines">${items.length ? items.map(x => `<div><span>${esc(x)}</span></div>`).join('') : '<div><span>No details in the sheet</span></div>'}</div>${r.t && activeTenants().some(x => x.id === r.t.id) ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();pdViewSOA('${r.t.id}', this)">View SOA</button></div>` : pdDetails(r.name).length ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();openSOA('PAST:${esc(r.name).replace(/'/g, '&#39;')}')">View SOA</button></div>` : ''}</div></td></tr>`; }).join('')
+        + `<tr class="pd-det" id="pdd-${i}" style="display:none"><td colspan="2"><div class="pd-wrap"><div class="pd-lines">${items.length ? items.map(x => `<div><span>${esc(x)}</span></div>`).join('') : '<div><span>No details in the sheet</span></div>'}</div>${r.t && activeTenants().some(x => x.id === r.t.id) ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();pdViewSOA('${r.t.id}', this)">View SOA</button></div>` : isGeri(r.name) || pdDetails(r.name).length ? `<div class="pd-act"><button class="btn sm" onclick="event.stopPropagation();openSOA('PAST:${esc(r.name).replace(/'/g, '&#39;')}')">View SOA</button></div>` : ''}</div></td></tr>`; }).join('')
       + `<tr style="background:var(--green-l)"><td><b>Total</b></td><td class="num"><b>${amt(pdTot)}</b></td></tr>`
     : `<tr><td><div class="empty">No past due balances.</div></td></tr>`;
 
@@ -3797,10 +3797,17 @@ function soaRows(bill, noSheetPD){
 // Your PAST DUE tab (Business name | Due | REMARKS): one line per tenant, blank Due = no past due
 const pdTab = () => (DB['PAST DUE'] || []).map(r => pdNorm(r)).filter(r => { const n = String(r.business_name || r.tenant || '').trim(); return n && !/^total$/i.test(n); });
 const pdSheetOn = () => pdTab().length > 0;
+// Geri Santos (moved out): balance per ELA's statement of Dec 16, 2026 = ₱11,024.63. This replaces the older ₱23,084.39 typed in the PAST DUE tabs.
+const isGeri = n => /\bgeri\b/i.test(String(n || ''));
+const GERI_DUE = [['AUG 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 8598.03], ['OCT 2026 (MERALCO)', 2426.60]];   // what is still unpaid
+const GERI_STATEMENT = [['PAST DUE (BEFORE JUN 2026)', 24000], ['JUN 2026 (RENT, CUSA, WASTE)', 6000], ['JUL 2026 (RENT, CUSA, WASTE, WATER, MERALCO)', 12359.76], GERI_DUE[0], ['SEP 2026 (MERALCO)', 2564.65], GERI_DUE[1],
+  ['PAYMENT MADE (AUG 10, 2026)', -25000], ['PAYMENT MADE (AUG 13, 2026)', -6000], ['PAYMENT MADE (SEP 24, 2026)', -2564.65], ['PAYMENT MADE (OCT 1, 2026)', -11359.76]];
+const geriPaid = id => pdPaid(id).filter(p => GERI_DUE.some(r => String(p.applies_to).slice(3).trim().toLowerCase() === r[0].toLowerCase()));
 const pdSheetList = () => pdTab().filter(r => num(r.due ?? r.amount) > 0).map(r => {
   const name = String(r.business_name || r.tenant).trim();
   const t = DB.Tenants.find(x => [x.tenant_name, x.trade_name].some(y => y && String(y).trim().toLowerCase() === name.toLowerCase()));
   const pid = t ? t.id : 'PAST:' + name, rem = String(r.remarks || r.description || '').trim();
+  if (!t && isGeri(name)) { const L = pastBill(pid).lines; return { name, t, pd: r2(L.reduce((x, l) => x + l[1], 0)), rem: L.map(l => l[0]).join('; ') }; }
   const paid = t ? (pdPaidDesc(pid, rem || 'PAST DUE') ? num(r.due ?? r.amount) : 0) : r2(pdPaid(pid).reduce((x, p) => x + num(p.amount), 0));
   return { name, t, pd: Math.max(0, r2(num(r.due ?? r.amount) - paid)), rem };
 }).filter(r => r.pd > 0.004);
@@ -3872,7 +3879,9 @@ function soaHTML(bill, width = 604){
 const pdDetails = name => (DB['PAST DUE DETAILS'] || []).map(pdNorm).filter(r => String(r.business_name || '').trim().toLowerCase() === String(name).trim().toLowerCase() && String(r.description || '').trim());
 function pastBill(id){
   if (!String(id).startsWith('PAST:')) return null;
-  const name = String(id).slice(5), L = pdDetails(name); if (!L.length) return null;
+  const name = String(id).slice(5);
+  if (isGeri(name)) return { kind: 'past', id, tenant_id: id, name, bill_date: today(), due_date: 'PAY IMMEDIATELY', period: today().slice(0, 7), scope: 'RENT, CUSA, WASTE, WATER & MERALCO (JUN TO OCT 2026)', lines: GERI_DUE.filter(r => !pdPaidDesc(id, r[0])) };
+  const L = pdDetails(name); if (!L.length) return null;
   const first = k => (L.find(r => String(r[k] || '').trim()) || {})[k] || '';
   const bd = String(first('billing_date')).trim(), dd = String(first('due_date')).trim();
   const iso = v => { const d = new Date(v); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : isNaN(d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -3918,6 +3927,10 @@ function soaMerge(rows){
 }
 function soaView(b){
   const R = soaRows(b), e = soaEdits[b.id];
+  if (b.kind === 'past' && isGeri(b.name)) {   // full statement: charges per month, then every payment (Record payment lists only what is unpaid)
+    R.rows = [...GERI_STATEMENT, ...geriPaid(b.id).map(p => [`PAYMENT MADE (${fmtDate(p.date).toUpperCase()})`, -num(p.amount)])].map(r => [...r]);
+    R.t = { ...R.t, tenant_name: 'GERI SANTOS' }; R.total = r2(R.rows.reduce((x, r) => x + r[1], 0));
+  }
   // sheet remark "2800 BALANCE; RENT + CUSA (NOV 2026)": shown as two lines (paying still clears the one row in the sheet)
   if (!b.kind && soaFollow(R.t)) R.rows = R.rows.flatMap(r => { const m = r.pay?.type === 'pd' && /^PAST DUE:\s*([\d,]+(?:\.\d+)?)\s*BALANCE\s*[;,+]\s*(.+)$/i.exec(r[0]), v = m ? num(m[1].replace(/,/g, '')) : 0;
     return v > 0 && v < r[1] ? [['PAST DUE: UNPAID BALANCE', v], ['PAST DUE: ' + m[2].replace(/\s*\+\s*/g, ' & '), r2(r[1] - v)]].map(([d, a]) => Object.assign([d, a], { pay: r.pay, od: r.od })) : [r]; });
